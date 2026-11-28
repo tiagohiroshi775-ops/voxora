@@ -12,7 +12,6 @@ jobs:
     timeout-minutes: 12
     env:
       PORT: '3000'
-      DATA_DIR: ${{ runner.temp }}/voxora-browser-test
       VOXORA_TOTP_KEY: 'abababababababababababababababababababababababababababababababab'
     steps:
       - uses: actions/checkout@v4
@@ -26,7 +25,7 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - name: Run local isolated application
         run: |
-          node server.js > "$RUNNER_TEMP/voxora-test.log" 2>&1 &
+          DATA_DIR="$RUNNER_TEMP/voxora-browser-test" node server.js > "$RUNNER_TEMP/voxora-test.log" 2>&1 &
           for i in $(seq 1 30); do
             if curl -fsS http://127.0.0.1:3000/healthz; then exit 0; fi
             sleep 1

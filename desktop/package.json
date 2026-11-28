@@ -1,6 +1,6 @@
 {
   "name": "voxora-desktop",
-  "version": "1.5.3",
+  "version": "1.5.4",
   "description": "Voxora para Windows",
   "author": "Voxora",
   "main": "main.cjs",

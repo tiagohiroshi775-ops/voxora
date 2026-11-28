@@ -5,9 +5,12 @@ services:
     plan: free
     buildCommand: npm install
     startCommand: npm start
-    healthCheckPath: /
+    healthCheckPath: /healthz
     envVars:
       - key: DATABASE_URL
         sync: false
       - key: NODE_VERSION
         value: 22.16.0
+
+      - key: VOXORA_TOTP_KEY
+        sync: false

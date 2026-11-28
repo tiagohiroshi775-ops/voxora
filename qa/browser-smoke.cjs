@@ -16,7 +16,7 @@ const assert=require('node:assert/strict');
    Object.defineProperty(navigator.mediaDevices,'getDisplayMedia',{configurable:true,value:async()=>{
     const canvas=document.createElement('canvas');canvas.width=640;canvas.height=360;const ctx=canvas.getContext('2d');let frame=0;
     setInterval(()=>{ctx.fillStyle=frame++%2?'#095':'#159';ctx.fillRect(0,0,640,360);},50);
-    return canvas.captureStream(20);
+    const stream=canvas.captureStream(20);const ac=new AudioContext(),osc=ac.createOscillator(),dest=ac.createMediaStreamDestination();osc.frequency.value=440;osc.connect(dest);osc.start();await ac.resume();stream.addTrack(dest.stream.getAudioTracks()[0]);return stream;
    }});
   });
   for(const p of [pa,pb]){
@@ -43,6 +43,15 @@ const assert=require('node:assert/strict');
   await control.fill('100');
   assert.ok((await card.boundingBox()).width>small);
   assert.ok(await card.locator('video').evaluate(v=>v.videoWidth>0&&v.controls));
-  console.log('Two-user call, simulated screen sharing and independent resizing passed.');
+  const volume=card.locator('.stream-volume-control input');
+  await pb.waitForFunction(()=>{const p=[...peers.values()][0];return p?.audioOutput[1]?.a.srcObject.getAudioTracks().length>0;},{},{timeout:30000});
+  await volume.fill('0');
+  assert.equal(await card.locator('.stream-volume-control output').textContent(),'0%');
+  await pb.waitForFunction(()=>{const p=[...peers.values()][0];const level=e=>e.gain?e.gain.gain.value:e.a.volume;return level(p.audioOutput[1])<.02&&level(p.audioOutput[0])>.98;});
+  await volume.fill('75');
+  await pb.waitForFunction(()=>{const p=[...peers.values()][0];const level=e=>e.gain?e.gain.gain.value:e.a.volume;return Math.abs(level(p.audioOutput[1])-.75)<.03&&level(p.audioOutput[0])>.98;});
+  await pb.locator('.person-card .participant-volume input').first().fill('25');
+  await pb.waitForFunction(()=>{const p=[...peers.values()][0];const level=e=>e.gain?e.gain.gain.value:e.a.volume;return Math.abs(level(p.audioOutput[0])-.25)<.03&&Math.abs(level(p.audioOutput[1])-.75)<.03;});
+  console.log('Two-user call, simulated screen sharing, independent resizing and independent stream audio passed.');
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

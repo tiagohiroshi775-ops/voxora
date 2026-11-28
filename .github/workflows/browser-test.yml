@@ -1,0 +1,35 @@
+name: Voxora 1.5 browser smoke test
+on:
+  push:
+    branches: [voxora-1.5]
+    paths: ['public/**', 'server.js', 'qa/**', '.github/workflows/browser-test.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  isolated-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      PORT: '3000'
+      DATA_DIR: ${{ runner.temp }}/voxora-browser-test
+      VOXORA_TOTP_KEY: 'abababababababababababababababababababababababababababababababab'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --ignore-scripts
+      - run: npm install --no-save --ignore-scripts playwright@1.51.1
+      - run: npx playwright install --with-deps chromium
+      - name: Run local isolated application
+        run: |
+          node server.js > "$RUNNER_TEMP/voxora-test.log" 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:3000/healthz; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+      - run: node qa/browser-smoke.cjs

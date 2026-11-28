@@ -1,8 +1,22 @@
-const {app,BrowserWindow,session,shell,dialog,desktopCapturer}=require('electron');
+const {app,BrowserWindow,session,shell,dialog,desktopCapturer,ipcMain}=require('electron');
 const path=require('node:path');
 const {initUpdates}=require('./updater.cjs');
 const origin='https://voxora-zghs.onrender.com';
 function trusted(url){try{return new URL(url).origin===origin}catch{return false}}
+function chooseCaptureSource(parent,sources,allowAudio){
+ return new Promise(resolve=>{
+  const picker=new BrowserWindow({parent,modal:true,show:false,width:860,height:620,minWidth:660,minHeight:480,backgroundColor:'#151821',title:'Voxora — Compartilhar tela',autoHideMenuBar:true,webPreferences:{preload:path.join(__dirname,'capture-preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
+  const wc=picker.webContents;let settled=false;
+  const finish=value=>{if(settled)return;settled=true;ipcMain.removeListener('voxora:capture-choice',onChoice);resolve(value);if(!picker.isDestroyed())picker.destroy();};
+  const onChoice=(event,value)=>{if(event.sender!==wc||event.senderFrame!==wc.mainFrame)return;if(value===null)return finish(null);if(value&&typeof value.id==='string'&&sources.some(s=>s.id===value.id))finish({id:value.id,audio:allowAudio&&value.audio===true});};
+  ipcMain.on('voxora:capture-choice',onChoice);
+  picker.on('closed',()=>finish(null));
+  wc.on('will-navigate',e=>e.preventDefault());wc.setWindowOpenHandler(()=>({action:'deny'}));
+  wc.on('render-process-gone',()=>finish(null));
+  picker.once('ready-to-show',()=>{if(!picker.isDestroyed())picker.show();});
+  picker.loadFile(path.join(__dirname,'capture-picker.html')).then(()=>{if(!picker.isDestroyed())wc.send('voxora:capture-sources',{allowAudio,sources:sources.map(s=>({id:s.id,name:s.name,type:s.id.startsWith('screen:')?'screen':'window',thumbnail:s.thumbnail.isEmpty()?'':s.thumbnail.toDataURL()}))});}).catch(()=>finish(null));
+ });
+}
 app.whenReady().then(()=>{
 const ses=session.defaultSession;
 ses.setPermissionRequestHandler((wc,p,cb,d)=>cb(trusted(d.requestingUrl||wc.getURL())&&['media','display-capture'].includes(p)));
@@ -15,27 +29,16 @@ win.removeMenu();
 let capturePending=false;
 ses.setDisplayMediaRequestHandler(async(request,callback)=>{
  let granted=null;
- if(capturePending||win.isDestroyed()||!request.userGesture||!request.videoRequested||!trusted(request.securityOrigin)||!request.frame||request.frame!==win.webContents.mainFrame){callback(null);return;}
+ if(capturePending||win.isDestroyed()||!request.userGesture||!request.videoRequested||!trusted(request.securityOrigin)||!request.frame||request.frame!==win.webContents.mainFrame){callback({});return;}
  capturePending=true;
  try{
-  const sources=await desktopCapturer.getSources({types:['screen','window'],thumbnailSize:{width:0,height:0}});
+  const sources=await desktopCapturer.getSources({types:['screen','window'],thumbnailSize:{width:480,height:270}});
   if(!sources.length||win.isDestroyed())return;
-  const size=8;let page=0;
-  while(!win.isDestroyed()){
-   const visible=sources.slice(page*size,(page+1)*size);
-   const buttons=['Cancelar',...visible.map((s,i)=>String(page*size+i+1)+'. '+(s.id.startsWith('screen:')?'Tela: ':'Janela: ')+s.name.replace(/[\r\n]/g,' ').slice(0,110))];
-   const prev=page>0?buttons.push('Anterior')-1:-1;
-   const next=(page+1)*size<sources.length?buttons.push('Mais opções')-1:-1;
-   const choice=await dialog.showMessageBox(win,{type:'question',title:'Voxora — Transmitir',message:'Escolha o que deseja compartilhar',detail:'A captura só começa após sua escolha. O áudio do sistema pode incluir outros aplicativos.',buttons,cancelId:0,defaultId:0,noLink:true,checkboxLabel:'Compartilhar também o áudio do sistema',checkboxChecked:false});
-   if(choice.response===0)break;
-   if(choice.response===prev){page--;continue;}
-   if(choice.response===next){page++;continue;}
-   const source=visible[choice.response-1];
-   if(source&&!win.isDestroyed()&&request.frame===win.webContents.mainFrame&&trusted(win.webContents.getURL()))granted={video:source,...(process.platform==='win32'&&request.audioRequested&&choice.checkboxChecked?{audio:'loopback'}:{})};
-   break;
-  }
+  const choice=await chooseCaptureSource(win,sources,process.platform==='win32'&&request.audioRequested);
+  const source=choice&&sources.find(s=>s.id===choice.id);
+  if(source&&!win.isDestroyed()&&request.frame===win.webContents.mainFrame&&trusted(win.webContents.getURL()))granted={video:source,...(process.platform==='win32'&&request.audioRequested&&choice.audio===true?{audio:'loopback'}:{})};
  }catch(error){console.error('Display capture selection failed:',error.message);}
- finally{capturePending=false;try{callback(granted);}catch(error){console.error('Display capture request ended:',error.message);}}
+ finally{capturePending=false;try{callback(granted||{});}catch(error){console.error('Display capture request ended:',error.message);}}
 });
 // HTML fullscreen must expand the native Electron window as well.
 let htmlFullscreenOwned=false;

@@ -1,0 +1,2 @@
+const {contextBridge,ipcRenderer}=require('electron');
+contextBridge.exposeInMainWorld('capturePicker',{onSources:fn=>ipcRenderer.once('voxora:capture-sources',(_event,data)=>fn(data)),choose:(id,audio)=>ipcRenderer.send('voxora:capture-choice',{id,audio:audio===true}),cancel:()=>ipcRenderer.send('voxora:capture-choice',null)});

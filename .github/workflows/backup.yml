@@ -1,0 +1,30 @@
+name: Voxora encrypted backup
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --ignore-scripts
+      - name: Create and verify encrypted backup
+        env:
+          DATABASE_URL: ${{ secrets.VOXORA_BACKUP_DATABASE_URL }}
+          VOXORA_BACKUP_KEY: ${{ secrets.VOXORA_BACKUP_KEY }}
+        run: |
+          node security/backup.cjs create voxora-backup.enc
+          node security/backup.cjs verify voxora-backup.enc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: voxora-encrypted-backup-${{ github.run_id }}
+          path: voxora-backup.enc
+          retention-days: 7
+          if-no-files-found: error

@@ -27,3 +27,12 @@
 .participant-profile{display:flex;flex-direction:column;align-items:center;gap:8px;width:100%;border:0;border-radius:10px;background:transparent;color:inherit;padding:5px;cursor:pointer}.participant-profile:hover,.participant-profile:focus-visible{background:#ffffff0a;outline:1px solid var(--line)}.mini-person.member-profile{display:flex;align-items:center;width:100%;cursor:pointer}.profile-volume{display:grid;gap:9px;width:100%}.profile-volume .participant-volume{font-size:13px}.profile-volume .participant-volume output{min-width:38px}.stream-quality{min-width:0}.stream-quality select{min-width:0}
 
 .settings-layout{display:grid;grid-template-columns:minmax(155px,220px) minmax(0,1fr);gap:24px;align-items:start}.settings-layout .settings-tabs{display:flex;flex-direction:column;align-items:stretch;gap:6px}.settings-layout .settings-tabs button{text-align:left;justify-content:flex-start}.settings-layout .settings-card{min-width:0}.reduced-motion *, .reduced-motion *::before,.reduced-motion *::after{animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important}#logout[hidden]{display:none!important}@media(max-width:680px){.settings-layout{grid-template-columns:1fr}.settings-layout .settings-tabs{flex-direction:row;flex-wrap:wrap}}
+
+/* Adjustable local stream viewer; does not change WebRTC quality. */
+.stage{grid-template-columns:minmax(0,1fr)}
+.stream-card{width:clamp(min(100%,320px),var(--stream-size,100%),100%);justify-self:center;box-sizing:border-box}
+.stream-card video:not(:fullscreen){max-height:var(--stream-height,80vh);height:auto;object-fit:contain}
+.stream-card video:fullscreen{max-height:none;width:100%;height:100%;object-fit:contain}
+.stream-size-control{flex:1 1 100%;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:9px;align-items:center;color:var(--muted);font-size:12px;min-width:0}
+.stream-size-control input{width:100%;min-width:0;accent-color:var(--lime);cursor:pointer;padding:0;border:0}
+.stream-size-control output{min-width:38px;text-align:right;font-variant-numeric:tabular-nums}

@@ -193,7 +193,7 @@ function loadVoicePrefs(){try{const saved=JSON.parse(localStorage.getItem('voxor
 function saveVoicePrefs(){try{localStorage.setItem('voxora-voice-'+state.me.id,JSON.stringify(voicePrefs));}catch{}pttHeld=false;lastSpeech=0;applyMicGate();if(pitchNode)pitchNode.parameters.get('semitones').value=voicePrefs.pitch||0;}
 function closeSettings(){if(settingsPage)viewKey='';settingsPage=null;settingsRendered=null;}
 function openSettings(page){settingsPage=page;settingsRendered=null;$('profile-menu').open=false;$('app').classList.remove('show-sidebar','show-members');render();}
-$('open-profile').onclick=$('settings-shortcut').onclick=()=>openSettings('profile');$('profile-settings').onclick=()=>openSettings('profile');$('open-account').onclick=()=>openSettings('account');$('open-voice').onclick=$('voice-settings').onclick=()=>openSettings('voice');
+$('open-profile').onclick=$('settings-shortcut').onclick=()=>openSettings('profile');$('rail-settings').onclick=$('profile-settings').onclick=()=>openSettings('profile');$('open-account').onclick=()=>openSettings('account');$('open-voice').onclick=$('voice-settings').onclick=()=>openSettings('voice');
 function settingsField(label,type,value,extra={}){const l=el('label','',label),i=el('input');i.type=type;i.value=value||'';Object.assign(i,extra);l.append(i);return [l,i];}
 function settingForm(fn){const f=el('form','settings-form');f.onsubmit=safe(async e=>{e.preventDefault();const b=f.querySelector('button[type=submit]');b.disabled=true;try{await fn();}finally{b.disabled=false;}});return f;}
 function submitButton(text){const b=el('button','primary',text);b.type='submit';return b;}

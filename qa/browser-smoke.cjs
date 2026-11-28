@@ -4,7 +4,7 @@ const assert=require('node:assert/strict');
  const browser=await chromium.launch({args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream','--autoplay-policy=no-user-gesture-required']});
  try{
   const origin='http://127.0.0.1:3000';
-  const a=await browser.newContext({permissions:['microphone'],viewport:{width:1440,height:900}}),b=await browser.newContext({permissions:['microphone'],viewport:{width:1440,height:900}});
+  const a=await browser.newContext({bypassCSP:true,permissions:['microphone'],viewport:{width:1440,height:900}}),b=await browser.newContext({bypassCSP:true,permissions:['microphone'],viewport:{width:1440,height:900}});
   async function api(ctx,name,data){const r=await ctx.request.post(origin+'/api/'+name,{data});assert.ok(r.ok(),name+' '+r.status());return r.json();}
   await api(a,'register',{username:'test_sender',password:'test-only-1234'});
   await api(b,'register',{username:'test_viewer',password:'test-only-1234'});

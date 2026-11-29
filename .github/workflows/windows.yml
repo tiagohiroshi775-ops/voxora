@@ -18,6 +18,25 @@ jobs:
         with:
           node-version: '22'
       - run: npm install
+      - name: Test shared web frontend in Electron on Windows
+        shell: pwsh
+        working-directory: .
+        env:
+          PORT: '3000'
+          VOXORA_TOTP_KEY: 'abababababababababababababababababababababababababababababababab'
+        run: |
+          npm install --ignore-scripts
+          $env:DATA_DIR = Join-Path $env:RUNNER_TEMP 'voxora-desktop-test'
+          $server = Start-Process node -ArgumentList 'server.js' -PassThru -NoNewWindow
+          try {
+            $ready = $false
+            for ($i = 0; $i -lt 30; $i++) {
+              try { Invoke-WebRequest -Uri 'http://127.0.0.1:3000/healthz' -UseBasicParsing | Out-Null; $ready = $true; break } catch { Start-Sleep -Seconds 1 }
+            }
+            if (-not $ready) { throw 'Test server did not start' }
+            & .\desktop\node_modules\.bin\electron.cmd .\qa\desktop-parity.cjs
+            if ($LASTEXITCODE -ne 0) { throw "Electron parity test failed: $LASTEXITCODE" }
+          } finally { Stop-Process -Id $server.Id -ErrorAction SilentlyContinue }
       - run: npm run dist
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'

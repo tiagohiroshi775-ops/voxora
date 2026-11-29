@@ -151,10 +151,10 @@ let streamViewer=null;
 function closeStreamViewer(){
  const active=streamViewer;if(!active)return;streamViewer=null;
  if(document.fullscreenElement===active.root)document.exitFullscreen().catch(()=>{});
- if(active.desktop)window.voxoraFullscreen?.set(false);
+ if(active.nativeFallback)window.voxoraFullscreen?.set(false);
  active.video.srcObject=null;active.root.remove();
  $('app').inert=false;
- if(active.button.isConnected)active.button.focus({preventScroll:true});
+ if(active.button?.isConnected)active.button.focus({preventScroll:true});
 }
 function syncStreamViewer(){const active=streamViewer;if(!active)return;if(!active.source.isConnected||!active.source.srcObject){closeStreamViewer();return;}if(active.video.srcObject!==active.source.srcObject){active.video.srcObject=active.source.srcObject;active.video.play().catch(()=>{});}}
 function fullscreenGlyph(){const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('width','19');svg.setAttribute('height','19');svg.setAttribute('fill','none');svg.setAttribute('stroke','currentColor');svg.setAttribute('stroke-width','2');svg.setAttribute('stroke-linecap','round');svg.setAttribute('stroke-linejoin','round');svg.setAttribute('aria-hidden','true');const path=document.createElementNS(svg.namespaceURI,'path');path.setAttribute('d','M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6');svg.append(path);return svg;}
@@ -165,10 +165,10 @@ function toggleStreamFullscreen(card){
  const video=el('video');video.autoplay=true;video.playsInline=true;video.muted=true;video.srcObject=source.srcObject;
  const exit=button('stream-viewer-exit','✕',closeStreamViewer,'Sair da tela cheia (Esc)');exit.setAttribute('aria-label','Sair da tela cheia');root.append(video,exit);
  document.body.append(root);$('app').inert=true;
- const desktop=typeof window.voxoraFullscreen?.set==='function';
- const active={root,video,source,button:card.querySelector('.stream-fullscreen'),desktop,entered:false};streamViewer=active;
- if(desktop)window.voxoraFullscreen.set(true);
- else if(root.requestFullscreen){root.requestFullscreen().then(()=>{if(streamViewer===active)active.entered=true;}).catch(()=>{});}
+ const active={root,video,source,button:card.querySelector('.stream-fullscreen'),nativeFallback:false,entered:false};streamViewer=active;
+ // Identical web fullscreen path in Chrome, Opera and the desktop app.
+ const fallback=()=>{if(streamViewer!==active)return;if(typeof window.voxoraFullscreen?.set==='function'){active.nativeFallback=true;window.voxoraFullscreen.set(true);}};
+ try{if(root.requestFullscreen){Promise.resolve(root.requestFullscreen()).then(()=>{if(streamViewer===active){active.entered=document.fullscreenElement===root;if(!active.entered)fallback();}}).catch(fallback);}else fallback();}catch{fallback();}
  video.play().catch(()=>{});exit.focus({preventScroll:true});
 }
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&streamViewer){e.preventDefault();closeStreamViewer();}});

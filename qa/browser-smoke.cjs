@@ -43,12 +43,23 @@ const assert=require('node:assert/strict');
   await assertViewer(pb);
   await pb.getByRole('button',{name:'Sair da tela cheia'}).click();
   await pb.waitForFunction(()=>!document.fullscreenElement&&!document.querySelector('.stream-viewer')&&!document.getElementById('app').inert);
-  // Verify the fallback when the browser rejects Fullscreen API.
+  // A desktop bridge must not bypass the same browser fullscreen API.
+  await pb.evaluate(()=>{window.__nativeCalls=[];window.voxoraFullscreen={set:value=>window.__nativeCalls.push(value)};});
+  await card.getByRole('button',{name:'Tela cheia',exact:true}).click();
+  await assertViewer(pb);
+  await pb.waitForFunction(()=>document.fullscreenElement?.classList.contains('stream-viewer'));
+  assert.deepEqual(await pb.evaluate(()=>window.__nativeCalls),[]);
+  await pb.getByRole('button',{name:'Sair da tela cheia'}).click();
+  await pb.waitForFunction(()=>!document.fullscreenElement&&!document.querySelector('.stream-viewer'));
+  // Only a rejected standard API may activate the desktop bridge.
   await pb.evaluate(()=>{Element.prototype.requestFullscreen=()=>Promise.reject(new Error('disabled for test'));});
   await card.getByRole('button',{name:'Tela cheia',exact:true}).click();
   await assertViewer(pb);
+  await pb.waitForFunction(()=>window.__nativeCalls[0]===true);
   await pb.keyboard.press('Escape');
   await pb.waitForFunction(()=>!document.querySelector('.stream-viewer'));
+  assert.deepEqual(await pb.evaluate(()=>window.__nativeCalls),[true,false]);
+  await pb.evaluate(()=>{delete window.voxoraFullscreen;});
   // The sender can expand their own live preview too.
   await pa.locator('.stream-card').first().getByRole('button',{name:'Tela cheia',exact:true}).click();
   await assertViewer(pa);

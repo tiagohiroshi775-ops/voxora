@@ -81,6 +81,24 @@ const assert=require('node:assert/strict');
   await menu.locator('input').fill('25');
   await pb.keyboard.press('Escape');assert.equal(await menu.count(),0);
   await pb.waitForFunction(()=>{const p=[...peers.values()][0];const level=e=>e.gain?e.gain.gain.value:e.a.volume;return Math.abs(level(p.audioOutput[0])-.25)<.03&&Math.abs(level(p.audioOutput[1])-.75)<.03;});
-  console.log('Two-user call, simulated screen sharing, context-menu voice volume and independent stream audio passed.');
+  // Every existing listener receives one cue for the new participant, not for status updates.
+  for(const p of [pa,pb])await p.evaluate(()=>{window.__joinCues=[];window.__joinOscillators=0;const play=playEffect;playEffect=(kind,delay)=>{if(kind==='participant-join')window.__joinCues.push(kind);return play(kind,delay);};const oscillator=micContext.createOscillator.bind(micContext);micContext.createOscillator=()=>{window.__joinOscillators++;return oscillator();};});
+  const c=await browser.newContext({bypassCSP:true,permissions:['microphone'],viewport:{width:1440,height:900}});
+  await api(c,'register',{username:'test_third',password:'test-only-1234'});
+  await api(c,'invite',{code:g.code});
+  const pc=await c.newPage();await pc.goto(origin);
+  await pc.locator('#app').waitFor({state:'visible'});
+  await pc.locator('.group-button').first().click();
+  await pc.locator('#channels .channel').filter({hasText:voice.name}).click();
+  await pc.locator('#connection-dot.connected').waitFor({state:'attached'});
+  await pc.getByRole('button',{name:'Entrar na chamada',exact:true}).click();
+  for(const p of [pa,pb])await p.waitForFunction(()=>window.__joinCues.length===1&&window.__joinOscillators===3);
+  await pc.locator('#mute').click();
+  for(const p of [pa,pb]){await p.waitForFunction(()=>voiceRoom().participants.some(x=>x.name==='test_third'&&x.muted));assert.equal(await p.evaluate(()=>window.__joinCues.length),1);}
+  await pc.locator('#leave').click();
+  for(const p of [pa,pb])await p.waitForFunction(()=>!voiceRoom().participants.some(x=>x.name==='test_third'));
+  await pc.getByRole('button',{name:'Entrar na chamada',exact:true}).click();
+  for(const p of [pa,pb])await p.waitForFunction(()=>window.__joinCues.length===2&&window.__joinOscillators===6);
+  console.log('Call, screen sharing, independent volume, and participant entry audio passed.');
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

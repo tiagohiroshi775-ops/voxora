@@ -7,15 +7,14 @@ const watchQuality=new Map(),watchFps=new Map(),qualityFeedback=new Map(),person
 const fpsOptions=['auto','30','60','90','120','144'];
 let reconnecting=false,reconnectEpoch=0,reconnectTimer=null,resumeInFlight=null,leaveInFlight=null;
 let effectContext;
-function playEffect(kind){
+function playEffect(kind,delay=0){
  if(localStorage.getItem('voxora-effects')==='off')return;
  try{
   const Audio=window.AudioContext||window.webkitAudioContext;if(!Audio)return;
-  effectContext=effectContext||new Audio();
-  const ctx=effectContext;
+  const ctx=kind==='participant-join'&&micContext&&micContext.state!=='closed'?micContext:(effectContext=effectContext||new Audio());
   ctx.resume().then(()=>{
-   const notes={mute:[660,440],unmute:[440,660],join:[440,660,880],leave:[660,440,330],share:[520,780],stop:[780,520],deaf:[550,330],hear:[330,550]}[kind]||[440];
-   const now=ctx.currentTime;
+   const notes={mute:[660,440],unmute:[440,660],join:[440,660,880],'participant-join':[523.25,659.25,783.99],leave:[660,440,330],share:[520,780],stop:[780,520],deaf:[550,330],hear:[330,550]}[kind]||[440];
+   const now=ctx.currentTime+Math.max(0,delay);
    notes.forEach((hz,i)=>{const osc=ctx.createOscillator(),gain=ctx.createGain(),t=now+i*.075;osc.type='sine';osc.frequency.value=hz;gain.gain.setValueAtTime(.0001,t);gain.gain.exponentialRampToValueAtTime(.055,t+.012);gain.gain.exponentialRampToValueAtTime(.0001,t+.085);osc.connect(gain);gain.connect(ctx.destination);osc.start(t);osc.stop(t+.09);});
   }).catch(()=>{});
  }catch{}
@@ -85,15 +84,27 @@ const group=()=>state?.groups.find(g=>g.id===gid);const room=()=>group()?.channe
 async function api(path,data){const r=await fetch('/api/'+path,data===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const o=await r.json();if(!r.ok)throw Object.assign(Error(o.error||'Falha na requisição.'),{status:r.status});return o;}
 function toast(t,bad=false){$('toast').textContent=t;$('toast').className='toast'+(bad?' bad':'');$('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').hidden=true,4500);}const safe=fn=>async(...args)=>{try{return await fn(...args)}catch(e){toast(e.message||String(e),true);}};
 function setState(s){if(!s?.me)return;state=s;if(gid&&!group()){gid=null;cid=null;}if(cid&&!room())cid=group()?.channels[0]?.id||null;if(voice&&!reconnecting&&(!voiceRoom()||!voiceRoom().participants.some(p=>p.id===client))&&!joining){cleanupVoice();toast('A chamada foi desconectada.',true);}render();if(!reconnecting)syncPeers();}
+// Ordered realtime snapshots, not possibly out-of-order HTTP responses, drive participant sounds.
+let callSoundRoster=null;
+function updateCallSoundRoster(snapshot){
+ if(!voice||reconnecting){callSoundRoster=null;return;}
+ const participants=snapshot?.groups?.find(g=>g.id===voice.group)?.channels?.find(c=>c.id===voice.channel)?.participants||[];
+ if(!participants.some(p=>p.id===client)){callSoundRoster=null;return;}
+ const ids=new Set(participants.filter(p=>p.id!==client).map(p=>p.id));
+ const previous=callSoundRoster;callSoundRoster={call:voice,ids};
+ if(previous?.call!==voice)return;
+ let index=0;for(const id of ids)if(!previous.ids.has(id))playEffect('participant-join',index++*.28);
+}
 function connect(){
  es?.close();ready=false;
  const source=new EventSource('/api/events?client='+encodeURIComponent(client));es=source;
  source.addEventListener('ready',()=>{if(es!==source)return;ready=true;$('connection-dot').classList.add('connected');$('connection-dot').title='Conectado';if(reconnecting)resumeCall();});
- source.addEventListener('state',e=>{if(es===source)setState(JSON.parse(e.data));});
+ source.addEventListener('state',e=>{if(es===source){const next=JSON.parse(e.data);updateCallSoundRoster(next);setState(next);}});
  source.addEventListener('signal',e=>{if(es===source&&ready)receive(JSON.parse(e.data));});
  source.onerror=()=>{if(es!==source)return;connectionLost();};
 }
 function connectionLost(){
+ callSoundRoster=null;
  ready=false;$('connection-dot').classList.remove('connected');$('connection-dot').title='Reconectando';
  if(!voice)return;
  const first=!reconnecting;reconnecting=true;reconnectEpoch++;clearTimeout(reconnectTimer);reconnectTimer=null;
@@ -114,7 +125,7 @@ function resumeCall(){
    const s=await api('status',{client,muted,screen:!!screen});
    if(!valid())return;
    reconnecting=false;applyMicGate();for(const t of screen?.getTracks()||[])t.enabled=true;
-   setState(s.state||r.state);for(const [id,p] of peers)applyRemoteVolume(p,id);
+   setState(s.state||r.state);updateCallSoundRoster(s.state||r.state);for(const [id,p] of peers)applyRemoteVolume(p,id);
    if(voice===target){playEffect('join');toast('Conexão recuperada. Você voltou à chamada.');}
   }catch(e){if(!valid())return;if([400,401,403,404].includes(e.status)||(e.status===409&&/cheio/i.test(e.message))){cleanupVoice();render();toast('Não foi possível voltar à chamada: '+e.message,true);}}
  })().finally(()=>{resumeInFlight=null;scheduleResume();});
@@ -179,7 +190,7 @@ const streams=c.participants.filter(p=>p.screen);const wanted=new Set(streams.ma
 let grid=stage.querySelector('.people-grid');if(!grid){grid=el('div','people-grid');stage.append(grid);}const signature=JSON.stringify([inCall,c.participants]);if(grid.dataset.signature===signature)return;grid.dataset.signature=signature;grid.replaceChildren();for(const p of c.participants){const card=el('div','person-card');const profile=button('participant-profile','',()=>showMember({...p,id:p.user,online:true}));profile.append(avatar(p.name,false,false,p.avatar),el('strong','',p.name+(p.id===client?' (você)':'')));card.append(el('span','person-state',p.muted?'🔇':'🎙'),profile,el('small','',p.screen?'Transmitindo':p.muted?'Microfone desligado':'Na chamada'));bindMemberVolume(profile,{...p,id:p.user,online:true});grid.append(card);}if(!c.participants.length)grid.append(el('p','empty','Ninguém está nesta sala ainda. Seja o primeiro!'));}
 function renderDock(){const v=voiceRoom();$('call-dock').hidden=!voice;$('voice-status').hidden=!voice;if(voice){$('dock-title').textContent=v?.name||'Chamada';$('dock-sub').textContent=reconnecting?'Reconectando automaticamente…':'Voz conectada';$('voice-status').replaceChildren(el('strong','',reconnecting?'● Reconectando…':'● Voz conectada'),el('small','',v?.name||''));}$('mute').classList.toggle('off',muted);$('deafen').classList.toggle('off',deaf);$('share').classList.toggle('on',!!screen);$('share').querySelector('span').textContent=screen?'Parar tela':'Transmitir';$('profile-mic').hidden=!voice;$('profile-mic').classList.toggle('off',muted);$('profile-mic').title=muted?'Ativar microfone':'Desativar microfone';}
 async function joinVoice(groupId,channelId){if(joining||voice?.channel===channelId)return;if(leaveInFlight)await leaveInFlight;if(!ready)throw Error('Aguarde a conexão em tempo real.');if(!navigator.mediaDevices?.getUserMedia)throw Error('Microfone requer HTTPS ou localhost.');joining=true;render();try{if(voice)await leaveVoice();mic=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:false},video:false});muted=false;deaf=false;await setupMic();voice={group:groupId,channel:channelId};const r=await api('voice',{group:groupId,channel:channelId,client,muted});setState(r.state);playEffect('join');toast('Você entrou na chamada.');}catch(e){cleanupVoice();throw e;}finally{joining=false;render();}}
-function cleanupVoice(){voice=null;reconnecting=false;reconnectEpoch++;clearTimeout(reconnectTimer);reconnectTimer=null;for(const p of peers.values())for(const entry of p.audioOutput||[]){entry.source?.disconnect();entry.gain?.disconnect();}disposeMic();watchQuality.clear();watchFps.clear();qualityFeedback.clear();actualFps.clear();for(const p of peers.values())p.pc.close();peers.clear();remote.clear();$('remote-audio').replaceChildren();mic?.getTracks().forEach(t=>t.stop());screen?.getTracks().forEach(t=>{t.onended=null;t.stop();});mic=screen=null;muted=deaf=false;}
+function cleanupVoice(){callSoundRoster=null;voice=null;reconnecting=false;reconnectEpoch++;clearTimeout(reconnectTimer);reconnectTimer=null;for(const p of peers.values())for(const entry of p.audioOutput||[]){entry.source?.disconnect();entry.gain?.disconnect();}disposeMic();watchQuality.clear();watchFps.clear();qualityFeedback.clear();actualFps.clear();for(const p of peers.values())p.pc.close();peers.clear();remote.clear();$('remote-audio').replaceChildren();mic?.getTracks().forEach(t=>t.stop());screen?.getTracks().forEach(t=>{t.onended=null;t.stop();});mic=screen=null;muted=deaf=false;}
 async function leaveVoice(){if(!voice)return;playEffect('leave');cleanupVoice();render();const task=(async()=>{if(resumeInFlight)await resumeInFlight;if(ready&&!voice){try{const r=await api('voice',{client});setState(r.state);}catch(e){if(ready)throw e;}}})();leaveInFlight=task;try{await task;}finally{if(leaveInFlight===task)leaveInFlight=null;}}
 function trackList(){return [processedMic?.getAudioTracks()[0]||mic?.getAudioTracks()[0]||null,screen?.getVideoTracks()[0]||null,screen?.getAudioTracks()[0]||null];}
 async function setTracks(p){const ts=p.pc.getTransceivers();const tracks=trackList();for(let i=0;i<Math.min(3,ts.length);i++){const t=ts[i];t.direction='sendrecv';if(t.sender.track!==tracks[i])await t.sender.replaceTrack(tracks[i]);}await applyVideoQuality(p);}

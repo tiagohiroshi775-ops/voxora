@@ -43,9 +43,13 @@ ses.setDisplayMediaRequestHandler(async(request,callback)=>{
 });
 // Keep Chromium's original video fullscreen behavior; dedicated viewer also has a native fallback.
 let viewerActive=false,viewerOwned=false;
+// Electron can report DOM fullscreen while leaving the native window unchanged.
+let htmlOwned=false;
+win.webContents.on('enter-html-full-screen',()=>{if(!win.isDestroyed()&&!win.isFullScreen()){htmlOwned=true;win.setFullScreen(true);}});
+win.webContents.on('leave-html-full-screen',()=>{if(!win.isDestroyed()&&htmlOwned){htmlOwned=false;win.setFullScreen(false);}});
 const setViewerFullscreen=(event,enabled)=>{
  if(win.isDestroyed()||event.sender!==win.webContents||event.senderFrame!==win.webContents.mainFrame||!trusted(event.senderFrame.url)||typeof enabled!=='boolean')return;
- if(enabled){if(viewerActive||!win.isFocused())return;viewerActive=true;viewerOwned=!win.isFullScreen();if(viewerOwned)win.setFullScreen(true);}
+ if(enabled){if(viewerActive||!win.isVisible())return;viewerActive=true;viewerOwned=!win.isFullScreen();if(viewerOwned)win.setFullScreen(true);}
  else if(viewerActive){viewerActive=false;const owned=viewerOwned;viewerOwned=false;if(owned&&win.isFullScreen())win.setFullScreen(false);}
 };
 ipcMain.on('voxora:viewer-fullscreen',setViewerFullscreen);

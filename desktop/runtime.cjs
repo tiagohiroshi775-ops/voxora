@@ -25,7 +25,7 @@ ses.setPermissionCheckHandler((wc,p,o)=>trusted(o)&&['media','display-capture'].
 const splash=new BrowserWindow({width:640,height:460,frame:false,resizable:false,center:true,show:false,backgroundColor:'#11131b',webPreferences:{contextIsolation:true,nodeIntegration:false,sandbox:true}});
 let splashShownAt=0;
 splash.removeMenu();splash.webContents.on('will-navigate',e=>e.preventDefault());splash.webContents.setWindowOpenHandler(()=>({action:'deny'}));splash.once('ready-to-show',()=>{if(!splash.isDestroyed()){splashShownAt=Date.now();splash.show();}});splash.loadFile(path.join(__dirname,'splash.html')).catch(()=>{if(!splash.isDestroyed())splash.destroy();});
-const win=new BrowserWindow({show:false,width:1280,height:800,minWidth:720,minHeight:500,backgroundColor:'#11131b',title:'Voxora',webPreferences:{preload:path.join(__dirname,'fullscreen-preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true,disableHtmlFullscreenWindowResize:false}});
+const win=new BrowserWindow({show:false,width:1280,height:800,minWidth:720,minHeight:500,backgroundColor:'#11131b',title:'Voxora',webPreferences:{preload:path.join(__dirname,'fullscreen-preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true,disableHtmlFullscreenWindowResize:true}});
 win.removeMenu();
 let capturePending=false;
 ses.setDisplayMediaRequestHandler(async(request,callback)=>{
@@ -41,19 +41,27 @@ ses.setDisplayMediaRequestHandler(async(request,callback)=>{
  }catch(error){console.error('Display capture selection failed:',error.message);}
  finally{capturePending=false;try{callback(granted||{});}catch(error){console.error('Display capture request ended:',error.message);}}
 });
-// Keep Chromium's original video fullscreen behavior; dedicated viewer also has a native fallback.
-let viewerActive=false,viewerOwned=false;
-// Electron can report DOM fullscreen while leaving the native window unchanged.
-let htmlOwned=false;
-win.webContents.on('enter-html-full-screen',()=>{if(!win.isDestroyed()&&!win.isFullScreen()){htmlOwned=true;win.setFullScreen(true);}});
-win.webContents.on('leave-html-full-screen',()=>{if(!win.isDestroyed()&&htmlOwned){htmlOwned=false;win.setFullScreen(false);}});
+// Chromium controls the video presentation; one native controller owns the monitor transition.
+let htmlActive=false,viewerActive=false,owned=false,restorePending=false;
+function updateNativeFullscreen(){
+ if(win.isDestroyed())return;
+ if(htmlActive||viewerActive){
+  if(!win.isFullScreen()){owned=true;win.setFullScreen(true);}
+ }else if(owned){
+  owned=false;
+  if(win.isFullScreen()){restorePending=true;win.setFullScreen(false);}
+ }
+}
+function setHtmlActive(value){htmlActive=value;setImmediate(updateNativeFullscreen);}
+win.on('enter-html-full-screen',()=>setHtmlActive(true));
+win.on('leave-html-full-screen',()=>setHtmlActive(false));
 const setViewerFullscreen=(event,enabled)=>{
- if(win.isDestroyed()||event.sender!==win.webContents||event.senderFrame!==win.webContents.mainFrame||!trusted(event.senderFrame.url)||typeof enabled!=='boolean')return;
- if(enabled){if(viewerActive||!win.isVisible())return;viewerActive=true;viewerOwned=!win.isFullScreen();if(viewerOwned)win.setFullScreen(true);}
- else if(viewerActive){viewerActive=false;const owned=viewerOwned;viewerOwned=false;if(owned&&win.isFullScreen())win.setFullScreen(false);}
+ if(win.isDestroyed()||event.sender!==win.webContents||!event.senderFrame||event.senderFrame.routingId!==win.webContents.mainFrame.routingId||event.senderFrame.processId!==win.webContents.mainFrame.processId||!trusted(event.senderFrame.url)||typeof enabled!=='boolean')return;
+ viewerActive=enabled;updateNativeFullscreen();
 };
 ipcMain.on('voxora:viewer-fullscreen',setViewerFullscreen);
-win.on('leave-full-screen',()=>{if(viewerActive){viewerActive=false;viewerOwned=false;if(!win.isDestroyed())win.webContents.send('voxora:viewer-exit');}});
+win.on('leave-full-screen',()=>{if(restorePending){restorePending=false;return;}if(viewerActive||htmlActive){viewerActive=htmlActive=owned=false;win.webContents.send('voxora:viewer-exit');}});
+win.webContents.on('did-start-navigation',(_e,_url,isInPlace,isMainFrame)=>{if(isMainFrame&&!isInPlace){viewerActive=htmlActive=false;updateNativeFullscreen();}});
 win.on('closed',()=>ipcMain.removeListener('voxora:viewer-fullscreen',setViewerFullscreen));
 win.webContents.on('will-navigate',(e,url)=>{if(!trusted(url))e.preventDefault()});
 win.webContents.setWindowOpenHandler(({url})=>{if(/^https:\/\//i.test(url))shell.openExternal(url).catch(()=>{});return {action:'deny'}});

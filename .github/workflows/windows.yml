@@ -2,7 +2,7 @@ name: Voxora Windows installer
 on:
   push:
     branches: [voxora-1.5]
-    paths: ['desktop/**', '.github/workflows/windows.yml']
+    paths: ['desktop/**', 'public/**', 'qa/**', 'server.js', '.github/workflows/windows.yml']
   workflow_dispatch:
 permissions:
   contents: read

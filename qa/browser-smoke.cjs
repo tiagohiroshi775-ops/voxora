@@ -60,6 +60,15 @@ const assert=require('node:assert/strict');
   await pb.waitForFunction(()=>!document.querySelector('.stream-viewer'));
   assert.deepEqual(await pb.evaluate(()=>window.__nativeCalls),[true,false]);
   await pb.evaluate(()=>{delete window.voxoraFullscreen;});
+  // Modern Electron hosts use exactly the same viewer with explicit native confirmation.
+  await pb.evaluate(()=>{window.__nativeCalls=[];window.voxoraFullscreen={native:async value=>{window.__nativeCalls.push(value);return true;}};});
+  await card.getByRole('button',{name:'Tela cheia',exact:true}).click();
+  await assertViewer(pb);
+  assert.deepEqual(await pb.evaluate(()=>window.__nativeCalls),[true]);
+  await pb.getByRole('button',{name:'Sair da tela cheia'}).click();
+  await pb.waitForFunction(()=>!document.querySelector('.stream-viewer'));
+  assert.deepEqual(await pb.evaluate(()=>window.__nativeCalls),[true,false]);
+  await pb.evaluate(()=>{delete window.voxoraFullscreen;});
   // The sender can expand their own live preview too.
   await pa.locator('.stream-card').first().getByRole('button',{name:'Tela cheia',exact:true}).click();
   await assertViewer(pa);

@@ -10,7 +10,7 @@ async function waitFor(fn,timeout=12000,label='condition'){const end=Date.now()+
  assert.ok(win&&!win.isDestroyed());
  const wc=win.webContents;
  assert.equal(wc.getURL(),origin+'/');
- const page=await wc.executeJavaScript(`({title:document.title,script:document.querySelector('script[src*="app.js"]')?.getAttribute('src'),style:document.querySelector('link[href*="style.css"]')?.getAttribute('href'),bridge:typeof window.voxoraFullscreen?.set,app:!!document.getElementById('app')})`);
+ const page=await wc.executeJavaScript(`({title:document.title,script:document.querySelector('script[src*="app.js"]')?.getAttribute('src'),style:document.querySelector('link[href*="style.css"]')?.getAttribute('href'),bridge:typeof window.voxoraFullscreen?.native,app:!!document.getElementById('app')})`);
  assert.equal(page.script,'/app.js?v=1.5.8');assert.equal(page.style,'/style.css?v=1.5.8');assert.equal(page.bridge,'function');assert.ok(page.app);
  win.focus();
  const normal=win.getBounds();
@@ -21,7 +21,8 @@ async function waitFor(fn,timeout=12000,label='condition'){const end=Date.now()+
  wc.sendInputEvent({type:'mouseUp',x:100,y:70,button:'left',clickCount:1});
  await waitFor(async()=>wc.executeJavaScript(`(()=>{const v=document.querySelector('.stream-viewer video');if(!v)return false;const r=v.getBoundingClientRect();return r.x===0&&r.y===0&&r.width>=innerWidth-2&&r.height>=innerHeight-2;})()`),12000,'video fills renderer');
  try{await waitFor(()=>win.isFullScreen(),15000,'native fullscreen');}catch(e){console.error(JSON.stringify({bounds:win.getBounds(),monitor,visible:win.isVisible(),focused:win.isFocused(),dom:await wc.executeJavaScript('!!document.fullscreenElement')}));throw e;}
- const bounds=win.getBounds();assert.ok(Math.abs(bounds.width-monitor.width)<=2&&Math.abs(bounds.height-monitor.height)<=2,'Native window must cover the monitor');
+ const bounds=win.getBounds();assert.ok(Math.abs(bounds.x-monitor.x)<=2&&Math.abs(bounds.y-monitor.y)<=2&&Math.abs(bounds.width-monitor.width)<=2&&Math.abs(bounds.height-monitor.height)<=2,'Native window must cover the monitor');
+ const viewport=await wc.executeJavaScript('({w:innerWidth,h:innerHeight})');assert.ok(viewport.w>=monitor.width-2&&viewport.h>=monitor.height-2,'Video viewport must cover monitor too');
  await wc.executeJavaScript('closeStreamViewer()',true);
  await waitFor(async()=>!win.isFullScreen()&&await wc.executeJavaScript('!document.querySelector(".stream-viewer")'),12000,'restore window');
  console.log('Real Electron loaded the same web assets and entered/exited native fullscreen.');

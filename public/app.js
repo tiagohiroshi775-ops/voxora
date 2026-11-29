@@ -162,7 +162,8 @@ let streamViewer=null;
 function closeStreamViewer(){
  const active=streamViewer;if(!active)return;streamViewer=null;
  if(document.fullscreenElement===active.root)document.exitFullscreen().catch(()=>{});
- if(active.nativeFallback)window.voxoraFullscreen?.set(false);
+ if(active.nativeHost)window.voxoraFullscreen.native(false).catch(()=>{});
+ else if(active.nativeFallback)window.voxoraFullscreen?.set(false);
  active.video.srcObject=null;active.root.remove();
  $('app').inert=false;
  if(active.button?.isConnected)active.button.focus({preventScroll:true});
@@ -176,10 +177,15 @@ function toggleStreamFullscreen(card){
  const video=el('video');video.autoplay=true;video.playsInline=true;video.muted=true;video.srcObject=source.srcObject;
  const exit=button('stream-viewer-exit','✕',closeStreamViewer,'Sair da tela cheia (Esc)');exit.setAttribute('aria-label','Sair da tela cheia');root.append(video,exit);
  document.body.append(root);$('app').inert=true;
- const active={root,video,source,button:card.querySelector('.stream-fullscreen'),nativeFallback:false,entered:false};streamViewer=active;
- // Identical web fullscreen path in Chrome, Opera and the desktop app.
+ const active={root,video,source,button:card.querySelector('.stream-fullscreen'),nativeHost:false,nativeFallback:false,entered:false};streamViewer=active;
+ // Same viewer and controls everywhere; native window transition is delegated to Electron.
  const fallback=()=>{if(streamViewer!==active)return;if(typeof window.voxoraFullscreen?.set==='function'){active.nativeFallback=true;window.voxoraFullscreen.set(true);}};
- try{if(root.requestFullscreen){Promise.resolve(root.requestFullscreen()).then(()=>{if(streamViewer===active){active.entered=document.fullscreenElement===root;if(!active.entered)fallback();}}).catch(fallback);}else fallback();}catch{fallback();}
+ if(typeof window.voxoraFullscreen?.native==='function'){
+  active.nativeHost=true;
+  window.voxoraFullscreen.native(true).then(ok=>{if(streamViewer===active&&!ok)toast('Não foi possível ativar a tela cheia do Windows.',true);}).catch(()=>{if(streamViewer===active)toast('Não foi possível ativar a tela cheia do Windows.',true);});
+ }else{
+  try{if(root.requestFullscreen){Promise.resolve(root.requestFullscreen()).then(()=>{if(streamViewer===active){active.entered=document.fullscreenElement===root;if(!active.entered)fallback();}}).catch(fallback);}else fallback();}catch{fallback();}
+ }
  video.play().catch(()=>{});exit.focus({preventScroll:true});
 }
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&streamViewer){e.preventDefault();closeStreamViewer();}});

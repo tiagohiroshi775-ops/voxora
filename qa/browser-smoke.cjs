@@ -34,11 +34,26 @@ const assert=require('node:assert/strict');
   await pb.waitForFunction(()=>document.querySelector('.stream-card video')?.videoWidth>0,{},{timeout:30000});
   assert.equal(await card.getByRole('slider',{name:'Tamanho da tela da transmissão'}).count(),0);
   assert.ok(await card.locator('video').evaluate(v=>v.videoWidth>0&&v.controls));
+  async function assertViewer(p){
+   await p.locator('.stream-viewer video').waitFor({state:'visible'});
+   await p.waitForFunction(()=>{const v=document.querySelector('.stream-viewer video');return v?.videoWidth>0;});
+   assert.ok(await p.locator('.stream-viewer video').evaluate(v=>{const r=v.getBoundingClientRect();const at=document.elementFromPoint(innerWidth/2,innerHeight/2);return r.x===0&&r.y===0&&r.width>=innerWidth-2&&r.height>=innerHeight-2&&at===v&&document.getElementById('app').inert;}));
+  }
   await card.getByRole('button',{name:'Tela cheia',exact:true}).click();
-  await pb.waitForFunction(()=>document.fullscreenElement?.classList.contains('stream-card')||!!document.querySelector('.stream-expanded'));
-  assert.ok(await card.locator('video').evaluate(v=>{const r=v.getBoundingClientRect();return r.width>=innerWidth-2&&r.height>=innerHeight-2;}));
+  await assertViewer(pb);
+  await pb.getByRole('button',{name:'Sair da tela cheia'}).click();
+  await pb.waitForFunction(()=>!document.fullscreenElement&&!document.querySelector('.stream-viewer')&&!document.getElementById('app').inert);
+  // Verify the fallback when the browser rejects Fullscreen API.
+  await pb.evaluate(()=>{Element.prototype.requestFullscreen=()=>Promise.reject(new Error('disabled for test'));});
   await card.getByRole('button',{name:'Tela cheia',exact:true}).click();
-  await pb.waitForFunction(()=>!document.fullscreenElement&&!document.querySelector('.stream-expanded'));
+  await assertViewer(pb);
+  await pb.keyboard.press('Escape');
+  await pb.waitForFunction(()=>!document.querySelector('.stream-viewer'));
+  // The sender can expand their own live preview too.
+  await pa.locator('.stream-card').first().getByRole('button',{name:'Tela cheia',exact:true}).click();
+  await assertViewer(pa);
+  await pa.getByRole('button',{name:'Sair da tela cheia'}).click();
+  await pa.waitForFunction(()=>!document.querySelector('.stream-viewer'));
   assert.equal(await pb.locator('#connection-dot').isVisible(),false);
   assert.equal(await pb.locator('#rail-settings').count(),1);
   const volume=card.locator('.stream-volume-control input');

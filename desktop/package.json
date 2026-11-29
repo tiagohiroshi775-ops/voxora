@@ -1,6 +1,6 @@
 {
   "name": "voxora-desktop",
-  "version": "1.5.6",
+  "version": "1.5.7",
   "description": "Voxora para Windows",
   "author": "Voxora",
   "main": "main.cjs",
@@ -23,7 +23,8 @@
       "capture-picker.html",
       "capture-picker.js",
       "capture-picker.css",
-      "capture-preload.cjs"
+      "capture-preload.cjs",
+      "fullscreen-preload.cjs"
     ],
     "win": {
       "target": "nsis"

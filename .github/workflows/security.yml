@@ -30,3 +30,4 @@ jobs:
       - run: npm audit --audit-level=high
       - run: node --check main.cjs
       - run: node --check updater.cjs
+      - run: node --check fullscreen-preload.cjs

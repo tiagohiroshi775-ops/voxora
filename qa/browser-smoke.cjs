@@ -33,7 +33,16 @@ const assert=require('node:assert/strict');
   await card.waitFor({timeout:20000});
   await pb.waitForFunction(()=>document.querySelector('.stream-card video')?.videoWidth>0,{},{timeout:30000});
   assert.equal(await card.getByRole('slider',{name:'Tamanho da tela da transmissão'}).count(),0);
-  assert.ok(await card.locator('video').evaluate(v=>v.videoWidth>0&&v.controls));
+  assert.ok(await card.locator('video').evaluate(v=>v.videoWidth>0));
+  const play=card.getByRole('button',{name:'Pausar transmissão'});await play.click();assert.ok(await card.locator('video').evaluate(v=>v.paused));await card.getByRole('button',{name:'Reproduzir transmissão'}).click();await pb.waitForFunction(()=>!document.querySelector('.stream-card video').paused);
+  const settings=card.getByRole('button',{name:'Configurações da transmissão'});await settings.click();
+  const quality=card.getByRole('combobox',{name:'Qualidade da transmissão'}),fps=card.getByRole('combobox',{name:'Taxa de quadros da transmissão'});
+  await quality.selectOption('144');await fps.selectOption('30');
+  await pb.waitForFunction(()=>{const v=document.querySelector('.stream-card video');return v.videoHeight>0&&v.videoHeight<=144;},null,{timeout:30000});
+  await quality.selectOption('2160');await fps.selectOption('144');
+  await pb.waitForFunction(()=>document.querySelector('.stream-card video').videoHeight>=350,null,{timeout:30000});
+  await pa.waitForFunction(()=>{const p=[...peers.values()][0],e=p?.pc.getTransceivers()[1]?.sender.getParameters().encodings[0];return p?.videoQuality==='2160'&&p.videoFps==='144'&&e?.scaleResolutionDownBy===1&&e.maxFramerate>0;});
+  await settings.click();
   async function assertViewer(p){
    await p.locator('.stream-viewer video').waitFor({state:'visible'});
    await p.waitForFunction(()=>{const v=document.querySelector('.stream-viewer video');return v?.videoWidth>0;});
@@ -41,6 +50,8 @@ const assert=require('node:assert/strict');
   }
   await card.getByRole('button',{name:'Tela cheia',exact:true}).click();
   await assertViewer(pb);
+  const viewer=pb.locator('.stream-viewer');await viewer.getByRole('button',{name:'Configurações da transmissão'}).click();assert.equal(await viewer.getByRole('combobox',{name:'Qualidade da transmissão'}).inputValue(),'2160');assert.equal(await viewer.getByRole('combobox',{name:'Taxa de quadros da transmissão'}).inputValue(),'144');
+  await viewer.getByRole('combobox',{name:'Qualidade da transmissão'}).selectOption('144');await pb.waitForFunction(()=>document.querySelector('.stream-viewer video').videoHeight>0&&document.querySelector('.stream-viewer video').videoHeight<=144,null,{timeout:30000});
   await pb.getByRole('button',{name:'Sair da tela cheia'}).click();
   await pb.waitForFunction(()=>!document.fullscreenElement&&!document.querySelector('.stream-viewer')&&!document.getElementById('app').inert);
   // A desktop bridge must not bypass the same browser fullscreen API.

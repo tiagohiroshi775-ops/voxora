@@ -1,7 +1,7 @@
 const {chromium}=require('playwright');
 const assert=require('node:assert/strict');
 (async()=>{
- const browser=await chromium.launch({args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream','--autoplay-policy=no-user-gesture-required']});
+ const browser=await chromium.launch({args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream','--autoplay-policy=no-user-gesture-required','--disable-background-timer-throttling','--disable-renderer-backgrounding','--disable-backgrounding-occluded-windows']});
  try{
   const origin='http://127.0.0.1:3000';
   const a=await browser.newContext({bypassCSP:true,permissions:['microphone'],viewport:{width:1440,height:900}}),b=await browser.newContext({bypassCSP:true,permissions:['microphone'],viewport:{width:1440,height:900}});
@@ -120,5 +120,7 @@ const assert=require('node:assert/strict');
   await pc.getByRole('button',{name:'Entrar na chamada',exact:true}).click();
   for(const p of [pa,pb])await p.waitForFunction(()=>window.__joinCues.length===2&&window.__joinOscillators===6);
   console.log('Call, screen sharing, independent volume, and participant entry audio passed.');
+  await pc.locator('#leave').click();await pb.locator('#leave').click();await pa.locator('#leave').click();await pa.bringToFront();
+  console.log('Real media quality measurements:',JSON.stringify(await pa.evaluate(require('./quality-media.cjs'))));
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

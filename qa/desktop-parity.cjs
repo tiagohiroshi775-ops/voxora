@@ -27,6 +27,8 @@ async function waitFor(fn,timeout=12000,label='condition'){const end=Date.now()+
  await wc.executeJavaScript('closeStreamViewer()',true);
  await waitFor(async()=>!win.isFullScreen()&&await wc.executeJavaScript('!document.querySelector(".stream-viewer")'),12000,'restore window');
  console.log('Real Electron loaded the same web assets and entered/exited native fullscreen.');
+ const verify=require('./quality-media.cjs');const measurements=await wc.executeJavaScript('('+verify.toString()+')()');console.log('Real Electron media quality measurements:',JSON.stringify(measurements));
  app.exit(0);
 })().catch(e=>{console.error(e);app.exit(1);});
-setTimeout(()=>app.exit(1),45000).unref();
+// Existing per-condition fullscreen deadlines remain unchanged; allow the added media tests to finish.
+setTimeout(()=>app.exit(1),360000).unref();

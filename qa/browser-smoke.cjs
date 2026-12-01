@@ -14,6 +14,8 @@ const assert=require('node:assert/strict');
   const voice=g.channels.find(c=>c.type==='voice');
   const pa=await a.newPage(),pb=await b.newPage();
   await pa.addInitScript(()=>{
+   const gum=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+   Object.defineProperty(navigator.mediaDevices,'getUserMedia',{configurable:true,writable:true,value:async opts=>{if(!opts.audio||opts.video)return gum(opts);const ac=new AudioContext(),osc=ac.createOscillator(),gain=ac.createGain(),dest=ac.createMediaStreamDestination();osc.frequency.value=440;gain.gain.value=0;osc.connect(gain);gain.connect(dest);osc.start();await ac.resume();window.__speechGain=gain;window.__speechContext=ac;return dest.stream;}});
    Object.defineProperty(navigator.mediaDevices,'getDisplayMedia',{configurable:true,value:async()=>{
     const canvas=document.createElement('canvas');canvas.width=640;canvas.height=360;const ctx=canvas.getContext('2d');let frame=0;
     setInterval(()=>{ctx.fillStyle=frame++%2?'#095':'#159';ctx.fillRect(0,0,640,360);},50);
@@ -29,6 +31,7 @@ const assert=require('node:assert/strict');
    await p.getByRole('button',{name:'Entrar na chamada',exact:true}).click();
    await p.locator('#call-dock').waitFor({state:'visible'});
   }
+  const speaker=pb.locator('.person-card').filter({hasText:'test_sender'});await speaker.waitFor();await pa.evaluate(()=>{window.__speechGain.gain.value=.35;});await pb.waitForFunction(()=>[...document.querySelectorAll('.person-card')].some(n=>n.textContent.includes('test_sender')&&n.classList.contains('is-speaking')),null,{timeout:30000});await pa.evaluate(()=>{window.__speechGain.gain.value=0;});await pb.waitForFunction(()=>[...document.querySelectorAll('.person-card')].some(n=>n.textContent.includes('test_sender')&&!n.classList.contains('is-speaking')),null,{timeout:10000});
   await pa.evaluate(()=>{const original=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);navigator.mediaDevices.getUserMedia=async opts=>{if(!opts.video)return original(opts);const canvas=document.createElement('canvas');canvas.width=320;canvas.height=180;const ctx=canvas.getContext('2d');let n=0;ctx.fillStyle='#669';ctx.fillRect(0,0,320,180);const stream=canvas.captureStream(15),track=stream.getVideoTracks()[0];const timer=setInterval(()=>{if(track.readyState==='ended'){clearInterval(timer);return;}ctx.fillStyle=n++%2?'#669':'#296';ctx.fillRect(0,0,320,180);},66);return stream;};});
   await pa.locator('#camera').click();await pb.getByRole('button',{name:'Ver câmera',exact:true}).waitFor();assert.equal(await pb.locator('.camera-video').count(),0);await pa.waitForFunction(()=>[...peers.values()][0]?.pc.getTransceivers()[3]?.sender.track===null);await pb.getByRole('button',{name:'Ver câmera',exact:true}).click();await pb.waitForFunction(()=>document.querySelector('.camera-video')?.videoWidth>0,null,{timeout:30000});await pb.getByRole('button',{name:'Ocultar câmera',exact:true}).click();await pa.waitForFunction(()=>[...peers.values()][0]?.pc.getTransceivers()[3]?.sender.track===null);await pa.locator('#camera').click();
   await pa.locator('#share').click();

@@ -1,6 +1,8 @@
 'use strict';
 const assert=require('node:assert/strict');
 const {app,screen}=require('electron');
+app.commandLine.appendSwitch('use-fake-device-for-media-stream');
+app.commandLine.appendSwitch('use-fake-ui-for-media-stream');
 const {startDesktop}=require('../desktop/runtime.cjs');
 const origin='http://127.0.0.1:3000';
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -27,6 +29,8 @@ async function waitFor(fn,timeout=12000,label='condition'){const end=Date.now()+
  await wc.executeJavaScript('closeStreamViewer()',true);
  await waitFor(async()=>!win.isFullScreen()&&await wc.executeJavaScript('!document.querySelector(".stream-viewer")'),12000,'restore window');
  console.log('Real Electron loaded the same web assets and entered/exited native fullscreen.');
+ const cam=await wc.executeJavaScript(`(async()=>{const assert=(v,msg)=>{if(!v)throw Error(msg);},sleep=ms=>new Promise(r=>setTimeout(r,ms)),wait=async(fn,label)=>{const until=Date.now()+15000;while(Date.now()<until){if(await fn())return;await sleep(100);}throw Error(label);};const tx=new RTCPeerConnection(),rx=new RTCPeerConnection(),video=document.createElement('video');video.muted=true;video.autoplay=true;video.playsInline=true;try{camera=await navigator.mediaDevices.getUserMedia({video:true,audio:false});const track=camera.getVideoTracks()[0];assert(track.readyState==='live','webcam unavailable');tx.addTransceiver('audio',{direction:'sendrecv'});tx.addTransceiver('video',{direction:'sendrecv'});tx.addTransceiver('audio',{direction:'sendrecv'});tx.addTransceiver('video',{direction:'sendrecv'});rx.ontrack=e=>{if(rx.getTransceivers().indexOf(e.transceiver)===3){video.srcObject=new MediaStream([e.track]);video.play().catch(()=>{});}};const peer={pc:tx,wantCamera:false,wantScreen:false,videoQuality:'auto',videoFps:'auto'};await setTracks(peer);assert(tx.getTransceivers()[3].sender.track===null,'webcam sent before opt-in');await tx.setLocalDescription(await tx.createOffer());await wait(()=>tx.iceGatheringState==='complete','ICE tx');await rx.setRemoteDescription(tx.localDescription);await rx.setLocalDescription(await rx.createAnswer());await wait(()=>rx.iceGatheringState==='complete','ICE rx');await tx.setRemoteDescription(rx.localDescription);await wait(()=>tx.connectionState==='connected','connection');peer.wantCamera=true;await setTracks(peer);await wait(()=>video.videoWidth>0,'webcam did not decode');const dimensions=[video.videoWidth,video.videoHeight];peer.wantCamera=false;await setTracks(peer);assert(tx.getTransceivers()[3].sender.track===null,'webcam still sent after opt-out');return dimensions;}finally{camera?.getTracks().forEach(t=>t.stop());camera=null;tx.close();rx.close();video.srcObject=null;}})()`);
+ console.log('Real Electron webcam decoded after opt-in:',JSON.stringify(cam));
  const verify=require('./quality-media.cjs');const measurements=await wc.executeJavaScript('('+verify.toString()+')()');console.log('Real Electron media quality measurements:',JSON.stringify(measurements));
  app.exit(0);
 })().catch(e=>{console.error(e);app.exit(1);});

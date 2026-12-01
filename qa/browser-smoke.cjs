@@ -4,6 +4,7 @@ const assert=require('node:assert/strict');
  const browser=await chromium.launch({args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream','--autoplay-policy=no-user-gesture-required','--disable-background-timer-throttling','--disable-renderer-backgrounding','--disable-backgrounding-occluded-windows']});
  try{
   const origin='http://127.0.0.1:3000';
+  const manifest=await (await fetch(origin+'/manifest.webmanifest')).json();assert.equal(manifest.display,'standalone');assert.equal(manifest.icons.length,2);for(const icon of manifest.icons){const r=await fetch(origin+icon.src);assert.ok(r.ok);assert.equal(r.headers.get('content-type'),'image/png');}
   const a=await browser.newContext({bypassCSP:true,permissions:['microphone'],viewport:{width:1440,height:900}}),b=await browser.newContext({bypassCSP:true,permissions:['microphone'],viewport:{width:1440,height:900}});
   async function api(ctx,name,data){const r=await ctx.request.post(origin+'/api/'+name,{data});assert.ok(r.ok(),name+' '+r.status());return r.json();}
   await api(a,'register',{username:'test_sender',password:'test-only-1234'});
@@ -106,15 +107,19 @@ const assert=require('node:assert/strict');
   await pb.waitForFunction(()=>{const p=[...peers.values()][0];const level=e=>e.gain?e.gain.gain.value:e.a.volume;return Math.abs(level(p.audioOutput[0])-.25)<.03&&Math.abs(level(p.audioOutput[1])-.75)<.03;});
   // Every existing listener receives one cue for the new participant, not for status updates.
   for(const p of [pa,pb])await p.evaluate(()=>{window.__joinCues=[];window.__joinOscillators=0;const play=playEffect;playEffect=(kind,delay)=>{if(kind==='participant-join')window.__joinCues.push(kind);return play(kind,delay);};const oscillator=micContext.createOscillator.bind(micContext);micContext.createOscillator=()=>{window.__joinOscillators++;return oscillator();};});
-  const c=await browser.newContext({bypassCSP:true,permissions:['microphone'],viewport:{width:1440,height:900}});
+  const c=await browser.newContext({bypassCSP:true,permissions:['microphone'],viewport:{width:390,height:844},isMobile:true,hasTouch:true});
   await api(c,'register',{username:'test_third',password:'test-only-1234'});
   await api(c,'invite',{code:g.code});
   const pc=await c.newPage();await pc.goto(origin);
   await pc.locator('#app').waitFor({state:'visible'});
   await pc.locator('.group-button').first().click();
   await pc.locator('#channels .channel').filter({hasText:voice.name}).click();
-  await pc.locator('#connection-dot.connected').waitFor({state:'attached'});
-  await pc.getByRole('button',{name:'Entrar na chamada',exact:true}).click();
+  await pc.locator('#connection-dot.connected').waitFor({state:'attached'});assert.ok(await pc.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+  await pc.evaluate(()=>{window.__notices=[];const orig=notifySound;notifySound=kind=>{window.__notices.push(kind);return orig(kind);};});
+  await pa.waitForFunction(()=>group()?.members.some(m=>m.name==='test_third'&&m.online));
+  await pa.evaluate(()=>inviteMemberToCall(group().members.find(m=>m.name==='test_third')));await pc.locator('#incoming-call').waitFor({state:'visible'});assert.ok(await pc.evaluate(()=>window.__notices.includes('ring')));
+  await pc.locator('#accept-call').click();await pc.locator('#incoming-call').waitFor({state:'hidden'});
+  await api(a,'message',{group:g.id,channel:g.channels.find(ch=>ch.type==='text').id,text:'Teste notificação'});await pc.waitForFunction(()=>window.__notices.includes('message'));
   for(const p of [pa,pb])await p.waitForFunction(()=>window.__joinCues.length===1&&window.__joinOscillators===3);
   await pc.locator('#mute').click();
   for(const p of [pa,pb]){await p.waitForFunction(()=>voiceRoom().participants.some(x=>x.name==='test_third'&&x.muted));assert.equal(await p.evaluate(()=>window.__joinCues.length),1);}

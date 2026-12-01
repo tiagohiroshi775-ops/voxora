@@ -15,3 +15,10 @@ Node.js 20+: `npm install`, `npm test`, `npm start` e http://localhost:3000. Sem
 ## Voz
 
 WebRTC, limite de seis participantes por sala, STUN e TURN opcional via TURN_URL, TURN_USERNAME, TURN_CREDENTIAL. Compartilhamento simultâneo por todos os membros. HTTPS necessário fora de localhost. Push-to-Talk funciona com página em foco. Mídia real exige testes em navegadores.
+
+
+## Instalação móvel (PWA)
+Use o endereço HTTPS: botão Instalar Voxora (Android/Chrome/Edge) ou Compartilhar → Adicionar à Tela de Início (iPhone/Safari). O service worker não guarda contas, mensagens nem respostas da API. Conexão necessária; suporte a chamadas em segundo plano e compartilhamento de tela depende do sistema e navegador. Não é APK nem publicação em loja.
+
+## Backup automático
+O workflow exige secrets DATABASE_URL e VOXORA_BACKUP_KEY no GitHub Actions. Nunca coloque credenciais no repositório. Backups AES-256-GCM sem sessões, verificados após criação, armazenados como artefatos criptografados por 30 dias. A execução agendada só ocorre na branch padrão. Não restaure sobre produção; teste em banco isolado. Confirme execução e integridade antes de considerar o backup ativo.

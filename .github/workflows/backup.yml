@@ -1,0 +1,37 @@
+name: Voxora encrypted backup
+on:
+  schedule:
+    - cron: '25 5 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: voxora-encrypted-backup
+  cancel-in-progress: false
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --ignore-scripts
+      - name: Create and verify encrypted backup
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          VOXORA_BACKUP_KEY: ${{ secrets.VOXORA_BACKUP_KEY }}
+        run: |
+          test -n "$DATABASE_URL" && test -n "$VOXORA_BACKUP_KEY" || { echo 'Backup secrets not configured'; exit 1; }
+          node security/backup.cjs create "$RUNNER_TEMP/voxora.backup.enc"
+          node security/backup.cjs verify "$RUNNER_TEMP/voxora.backup.enc"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: voxora-encrypted-backup-${{ github.run_id }}
+          path: ${{ runner.temp }}/voxora.backup.enc
+          retention-days: 30
+          if-no-files-found: error

@@ -284,3 +284,12 @@ window.addEventListener('keydown',e=>{if(!voice||voicePrefs.mode!=='ptt'||e.code
 document.documentElement.classList.toggle('reduced-motion',localStorage.getItem('voxora-reduced-motion')==='on');
 $('profile-trigger').addEventListener('contextmenu',e=>{e.preventDefault();if(!state)return;$('profile-menu').open=false;const label=el('label','','Tonalidade da minha voz'),range=el('input'),out=el('output','','');range.type='range';range.min='-6';range.max='6';range.step='1';range.value=String(voicePrefs.pitch||0);const update=()=>{const v=Number(range.value);out.textContent=v===0?'Natural':(v>0?'+':'')+v+' semitons';};update();range.oninput=()=>{update();if(pitchNode)pitchNode.parameters.get('semitones').value=Number(range.value);};label.append(range,out);modal('Alterar voz','Ajuste experimental de tonalidade do seu microfone. Confirme para salvar.',[label],'Salvar',async()=>{voicePrefs.pitch=Number(range.value);saveVoicePrefs();});const dialog=$('modal');const reset=()=>{if(pitchNode)pitchNode.parameters.get('semitones').value=voicePrefs.pitch||0;};dialog.addEventListener('close',reset,{once:true});});
 api('state').then(start).catch(err=>{if(err.message!=='Faça login para continuar.')$('auth-error').textContent=err.message;});
+
+// Mobile installation: use the platform's real PWA installation flow.
+let installPrompt=null;
+window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e;});
+window.addEventListener('appinstalled',()=>{installPrompt=null;document.querySelectorAll('[data-install]').forEach(e=>e.hidden=true);});
+async function installVoxora(){if(installPrompt){const prompt=installPrompt;installPrompt=null;await prompt.prompt();return;}const ios=/iPhone|iPad|iPod/.test(navigator.userAgent)||navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1;modal('Instalar Voxora',ios?'No Safari, toque em Compartilhar e em Adicionar à Tela de Início.':'No Chrome ou Edge, abra o menu e escolha Instalar aplicativo ou Adicionar à tela inicial.',[],'Entendi',async()=>{});}
+$('install-voxora').onclick=safe(installVoxora);$('auth-install').onclick=safe(installVoxora);
+if(matchMedia('(display-mode: standalone)').matches||navigator.standalone||window.voxoraFullscreen)document.querySelectorAll('[data-install]').forEach(e=>e.hidden=true);
+if('serviceWorker' in navigator&&!window.voxoraFullscreen)navigator.serviceWorker.register('/sw.js').catch(()=>{});

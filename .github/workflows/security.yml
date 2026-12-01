@@ -33,3 +33,32 @@ jobs:
       - run: node --check ../qa/desktop-parity.cjs
       - run: node --check updater.cjs
       - run: node --check fullscreen-preload.cjs
+
+  backup-roundtrip:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: voxora_test
+          POSTGRES_PASSWORD: isolated-test-only
+          POSTGRES_DB: voxora_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U voxora_test -d voxora_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      BACKUP_TEST_DATABASE_URL: postgresql://voxora_test:isolated-test-only@127.0.0.1:5432/voxora_test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --ignore-scripts
+      - run: node qa/backup-roundtrip.cjs

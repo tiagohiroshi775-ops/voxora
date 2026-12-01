@@ -130,6 +130,18 @@ const assert=require('node:assert/strict');
   for(const p of [pa,pb])await p.waitForFunction(()=>!voiceRoom().participants.some(x=>x.name==='test_third'));
   await pc.getByRole('button',{name:'Entrar na chamada',exact:true}).click();
   for(const p of [pa,pb])await p.waitForFunction(()=>window.__joinCues.length===2&&window.__joinOscillators===6);
+  // Authorized listening must survive denied microphone permission.
+  await pc.locator('#leave').click();
+  await pc.evaluate(()=>{Object.defineProperty(navigator.mediaDevices,'getUserMedia',{configurable:true,value:async()=>{throw new DOMException('Denied for regression test','NotAllowedError');}});});
+  await pc.getByRole('button',{name:'Entrar na chamada',exact:true}).click();
+  await pc.locator('#call-dock').waitFor({state:'visible'});
+  await pc.waitForFunction(()=>voiceRoom()?.participants.some(x=>x.name==='test_third'&&x.muted));
+  await pc.locator('#mute').click();
+  assert.equal(await pc.evaluate(()=>muted),true);
+  assert.equal(await pc.evaluate(()=>mic),null);
+  await pa.waitForFunction(()=>voiceRoom()?.participants.some(x=>x.name==='test_third'&&x.muted));
+  await pc.waitForFunction(()=>[...peers.values()].some(p=>p.pc.connectionState==='connected'),null,{timeout:30000});
+  await pb.waitForFunction(()=>{const v=document.querySelector('.stream-card video');if(!v||v.readyState<2||!v.videoWidth)return false;const c=document.createElement('canvas');c.width=8;c.height=8;const ctx=c.getContext('2d');ctx.drawImage(v,0,0,8,8);return ctx.getImageData(0,0,8,8).data.some((n,i)=>i%4!==3&&n>32);},null,{timeout:30000});
   console.log('Call, screen sharing, independent volume, and participant entry audio passed.');
   await pc.locator('#leave').click();await pb.locator('#leave').click();await pa.locator('#leave').click();await pa.bringToFront();
   console.log('Real media quality measurements:',JSON.stringify(await pa.evaluate(require('./quality-media.cjs'))));

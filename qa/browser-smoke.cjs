@@ -28,7 +28,10 @@ const assert=require('node:assert/strict');
    await p.getByRole('button',{name:'Entrar na chamada',exact:true}).click();
    await p.locator('#call-dock').waitFor({state:'visible'});
   }
+  await pa.evaluate(()=>{const original=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);navigator.mediaDevices.getUserMedia=async opts=>{if(!opts.video)return original(opts);const canvas=document.createElement('canvas');canvas.width=320;canvas.height=180;const ctx=canvas.getContext('2d');let n=0;ctx.fillStyle='#669';ctx.fillRect(0,0,320,180);const stream=canvas.captureStream(15),track=stream.getVideoTracks()[0];const timer=setInterval(()=>{if(track.readyState==='ended'){clearInterval(timer);return;}ctx.fillStyle=n++%2?'#669':'#296';ctx.fillRect(0,0,320,180);},66);return stream;};});
+  await pa.locator('#camera').click();await pb.getByRole('button',{name:'Ver câmera',exact:true}).waitFor();assert.equal(await pb.locator('.camera-video').count(),0);await pa.waitForFunction(()=>[...peers.values()][0]?.pc.getTransceivers()[3]?.sender.track===null);await pb.getByRole('button',{name:'Ver câmera',exact:true}).click();await pb.waitForFunction(()=>document.querySelector('.camera-video')?.videoWidth>0,null,{timeout:30000});await pb.getByRole('button',{name:'Ocultar câmera',exact:true}).click();await pa.waitForFunction(()=>[...peers.values()][0]?.pc.getTransceivers()[3]?.sender.track===null);await pa.locator('#camera').click();
   await pa.locator('#share').click();
+  await pb.getByRole('button',{name:'Assistir transmissão',exact:true}).waitFor({timeout:20000});assert.equal(await pb.locator('.stream-card').count(),0);await pa.waitForFunction(()=>[...peers.values()][0]?.pc.getTransceivers()[1]?.sender.track===null);await pb.getByRole('button',{name:'Assistir transmissão',exact:true}).click();
   const card=pb.locator('.stream-card').first();
   await card.waitFor({timeout:20000});
   await pb.waitForFunction(()=>document.querySelector('.stream-card video')?.videoWidth>0,{},{timeout:30000});

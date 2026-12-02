@@ -301,6 +301,7 @@ for (const mode of modes) {
     const restored = await expect(social(path + '/messages?limit=100',a));
     assert.equal(restored.messages.length,34);
     assert.equal((await expect(social(path,b))).conversation.lastRead,2);
+    assert.equal((await expect(social(groupPath,b))).conversation.owner,b.id);
     assert.equal((await expect(social('notifications',a))).notifications.length,5);
     assert.equal((await expect(social('presence',b))).visibility,'hidden');
     for (const attachment of attachments) {

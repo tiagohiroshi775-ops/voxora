@@ -5,12 +5,13 @@ const {randomBytes} = require('node:crypto');
 const {chromium} = require('playwright');
 const sharp = require('sharp');
 
-const origin = 'http://127.0.0.1:3000';
+const {launchOptions} = require('./browser-runtime.cjs');
+const origin = process.env.VOXORA_TEST_ORIGIN;
 const button = (scope, name) => scope.getByRole('button', {name, exact: true});
 const png = color => sharp({create: {width: 32, height: 24, channels: 3, background: color}}).png().toBuffer();
 
 async function main() {
-  const browser = await chromium.launch();
+  const browser = await chromium.launch(launchOptions());
   const suffix = randomBytes(3).toString('hex');
   try {
     const users = await Promise.all(['ana', 'bia', 'caio', 'davi'].map(async prefix => {

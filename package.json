@@ -5,7 +5,10 @@
   "description": "Grupos, chamadas de voz e compartilhamento de tela",
   "scripts": {
     "start": "node server.js",
-    "test": "node --test"
+    "test": "node --test",
+    "test:browser": "node qa/run-isolated.cjs browser",
+    "test:desktop": "node qa/run-isolated.cjs desktop",
+    "test:social-browser": "node qa/run-isolated.cjs social"
   },
   "engines": {
     "node": ">=20.9.0"
@@ -13,5 +16,8 @@
   "dependencies": {
     "pg": "^8.13.0",
     "sharp": "0.35.6"
+  },
+  "devDependencies": {
+    "playwright": "1.65.2"
   }
 }

@@ -1,6 +1,17 @@
 'use strict';
 const assert = require('node:assert/strict');
+const { setTimeout: delay } = require('node:timers/promises');
 const { chromium } = require('playwright');
+
+// Poll from Node because Playwright 1.51's in-page wait uses eval under CSP.
+async function waitForState(page, predicate, description) {
+ const deadline = performance.now() + 30_000;
+ do {
+  if (await page.evaluate(predicate)) return;
+  await delay(50);
+ } while (performance.now() < deadline);
+ assert.fail('Timed out waiting for ' + description);
+}
 
 async function verify() {
  const origin = 'http://127.0.0.1:' + Number(process.env.PORT || 3000);
@@ -45,12 +56,12 @@ async function verify() {
   await dock.waitFor({ state: 'hidden' });
   await join.click();
   await dock.waitFor({ state: 'visible' });
-  await page.waitForFunction(() => muted && !mic && window.captureRequests.length === 1);
+  await waitForState(page, () => muted && !mic && window.captureRequests.length === 1, 'listener state after microphone denial');
 
   const call = await page.evaluate(() => voice);
   await page.evaluate(() => { window.allowMicrophone = true; });
   await mute.click();
-  await page.waitForFunction(() => micRecovery === null && !muted && mic?.active && micContext?.state === 'running');
+  await waitForState(page, () => micRecovery === null && !muted && mic?.active && micContext?.state === 'running', 'live microphone and running audio context');
   assert.deepEqual(await page.evaluate(() => voice), call);
   assert.equal(await page.evaluate(() => window.captureRequests.at(-1).audio.noiseSuppression), true);
 
@@ -59,18 +70,18 @@ async function verify() {
    track.stop();
    track.dispatchEvent(new Event('ended'));
   });
-  await page.waitForFunction(() => !mic && muted && !processedMic);
+  await waitForState(page, () => !mic && muted && !processedMic, 'microphone disconnect cleanup');
   await mute.click();
-  await page.waitForFunction(() => micRecovery === null && !muted && mic?.active);
+  await waitForState(page, () => micRecovery === null && !muted && mic?.active, 'live microphone after reconnect');
   assert.deepEqual(await page.evaluate(() => voice), call);
 
   const beforeCamera = await page.evaluate(() => window.captureRequests.filter(request => request.video).length);
   assert.equal(beforeCamera, 0);
   await page.getByRole('button', { name: 'Ativar câmera', exact: true }).click();
-  await page.waitForFunction(() => camera?.getVideoTracks()[0]?.readyState === 'live');
+  await waitForState(page, () => camera?.getVideoTracks()[0]?.readyState === 'live', 'live camera track');
   assert.equal(await page.evaluate(() => window.captureRequests.at(-1).audio), false);
   await page.getByRole('button', { name: 'Desligar câmera', exact: true }).click();
-  await page.waitForFunction(() => camera === null);
+  await waitForState(page, () => camera === null, 'camera shutdown');
 
   console.log('Listener-only entry, denied permission, mic recovery and explicit camera capture passed.');
  } finally {

@@ -296,9 +296,9 @@ const socialInterface = (() => {
     file.type = 'file';
     file.accept = [...formats.keys()].join(',');
     file.hidden = true;
-    let choosing = false;
+    let previewDialog;
     const preview = safe(image => {
-      if (!image || choosing) return;
+      if (!image || previewDialog?.open) return;
       if (!formats.has(image.type) || !image.size || image.size > 5 * 1024 * 1024) {
         throw Error('Escolha uma imagem PNG, JPEG, WebP ou GIF de até 5 MiB.');
       }
@@ -313,8 +313,8 @@ const socialInterface = (() => {
         }
       }, 'primary');
       const dialog = imageDialog(objectUrl, 'Pré-visualização do anexo', upload);
-      choosing = true;
-      dialog.addEventListener('close', () => { choosing = false; URL.revokeObjectURL(objectUrl); }, {once: true});
+      previewDialog = dialog;
+      dialog.addEventListener('close', () => URL.revokeObjectURL(objectUrl), {once: true});
     });
     form.prepend(action('Imagem', () => file.click()), file);
     file.onchange = () => {

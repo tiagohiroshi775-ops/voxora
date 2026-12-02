@@ -51,3 +51,6 @@
   .vox-social-nav .channel,.vox-social-person button,.vox-social-search button,.vox-social-chat .composer button{min-height:44px}
   .vox-social-chat .composer input{font-size:16px}
 }
+
+#invite,#top-invite,#room-invite{display:inline-flex;align-items:center;justify-content:center;gap:6px}
+#invite svg,#top-invite svg,#room-invite svg{width:15px;height:15px;flex:none}

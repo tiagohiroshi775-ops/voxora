@@ -2,6 +2,9 @@
 
 const assert = require('node:assert/strict');
 const {randomBytes} = require('node:crypto');
+const {mkdtemp, writeFile, rm} = require('node:fs/promises');
+const {tmpdir} = require('node:os');
+const {join} = require('node:path');
 const {chromium} = require('playwright');
 const sharp = require('sharp');
 
@@ -84,15 +87,26 @@ async function main() {
     await ana.page.keyboard.press('Control+v');
     await sendImage(2);
 
-    const transfer = await ana.page.evaluateHandle(bytes => {
-      const data = new DataTransfer();
-      data.items.add(new File([Uint8Array.from(bytes)], 'arraste.png', {type: 'image/png'}));
-      return data;
-    }, [...image]);
-    await history(ana).dispatchEvent('dragover', {dataTransfer: transfer});
-    await history(ana).dispatchEvent('drop', {dataTransfer: transfer});
-    await transfer.dispose();
-    await sendImage(3);
+    const dropDir = await mkdtemp(join(tmpdir(), 'voxora-drop-'));
+    const session = await ana.context.newCDPSession(ana.page);
+    try {
+      const file = join(dropDir, 'arraste.png');
+      await writeFile(file, image);
+      const target = await history(ana).boundingBox();
+      assert.ok(target);
+      const drag = {
+        x: target.x + target.width / 2,
+        y: target.y + target.height / 2,
+        data: {items: [], files: [file], dragOperationsMask: 1},
+      };
+      for (const type of ['dragEnter', 'dragOver', 'drop']) {
+        await session.send('Input.dispatchDragEvent', {type, ...drag});
+      }
+      await sendImage(3);
+    } finally {
+      await session.detach();
+      await rm(dropDir, {recursive: true, force: true});
+    }
 
     await button(history(ana), 'Ampliar imagem').first().click();
     const enlarged = ana.page.getByRole('dialog', {name: 'Imagem anexada'});

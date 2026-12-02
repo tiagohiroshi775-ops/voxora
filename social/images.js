@@ -1,6 +1,8 @@
 'use strict';
 
 const sharp = require('sharp');
+sharp.cache({memory:32, files:0, items:64});
+sharp.concurrency(2);
 const maxBytes = 5 * 1024 * 1024;
 const maxPixels = 16_000_000;
 const formats = new Map([
@@ -54,4 +56,23 @@ async function readImage(req, fail) {
   }
 }
 
-module.exports = {readImage};
+async function sanitizeAvatar(bytes, fail) {
+  if (active >= 4) fail(429, 'Processamento de imagens ocupado.');
+  active++;
+  try {
+    const image = sharp(bytes, {failOn:'warning', limitInputPixels:1_048_576});
+    if ((await image.metadata()).format !== 'jpeg') fail(400, 'Foto inválida.');
+    const sanitized = await image.rotate().resize({
+      width:384, height:384, fit:'inside', withoutEnlargement:true,
+    }).jpeg({quality:82}).timeout({seconds:5}).toBuffer();
+    if (sanitized.length > 120_000) fail(400, 'Foto inválida ou muito grande.');
+    return sanitized;
+  } catch (error) {
+    if (error.status) throw error;
+    fail(400, 'Foto inválida.');
+  } finally {
+    active--;
+  }
+}
+
+module.exports = {readImage, sanitizeAvatar};

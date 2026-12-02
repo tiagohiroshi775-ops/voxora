@@ -8,11 +8,7 @@ const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const resource = /^\/api\/social\/conversations\/([^/]+)(?:\/(messages|read|leave|image))?$/;
 
 module.exports = function createSocialApi(deps) {
-  const {db, fail, json, body, limit, save, notify, isOnline, findRoom, getImage, authorize, committed} = deps;
-
-  function user(uid) {
-    return db().users.find(candidate => candidate.id === uid);
-  }
+  const {db, user, fail, json, body, limit, save, notify, isOnline, findRoom, getImage, authorize, committed, quotas, page} = deps;
 
   function userResult(state, viewer, target) {
     return {id: target.id, username: target.username, name: target.name,
@@ -143,9 +139,12 @@ module.exports = function createSocialApi(deps) {
     const message = {id: randomUUID(), seq: conversation.messages.length + 1, user: sender.id,
       name: sender.name, text, time: Date.now()};
     const file = uploaded && attachment(conversation.id, uploaded);
-    if (file) message.attachment = file.ref;
+    if (file) {
+      quotas.reserve(sender.id, conversation.kind === 'group' ? conversation.id : null, file.ref.size);
+      message.attachment = file.ref;
+    }
     conversation.messages.push(message);
-    await save(file?.blob);
+    await save({image:file?.blob, message:{conversation:conversation.id, value:message}});
     const recipients = Object.keys(conversation.members).filter(uid => visible(conversation, uid, state));
     notify(recipients, 'social-message', {conversation: conversation.id, message});
     notify(recipients.filter(uid => uid !== sender.id && !blocked(state, uid, sender.id) &&
@@ -280,9 +279,11 @@ module.exports = function createSocialApi(deps) {
       const file = attachment(c.id, image);
       const message = {id: randomUUID(), user: uid, name: session.user.name, text: '',
         time: Date.now(), attachment: file.ref};
+      const eviction = c.messages.length >= 500 ? c.messages[0] : null;
+      quotas.reserve(uid, g.id, file.ref.size, eviction);
+      if (eviction) c.messages.shift();
       c.messages.push(message);
-      if (c.messages.length > 500) c.messages = c.messages.slice(-500);
-      await save(file.blob);
+      await save({image:file.blob, deleteImages:eviction?.attachment ? [eviction.attachment.id] : []});
       deps.channelNotice(g, c, message);
       return json(res, 200, {message});
     }
@@ -296,6 +297,14 @@ module.exports = function createSocialApi(deps) {
       const before = number(url.searchParams.get('before'), 1, Number.MAX_SAFE_INTEGER,
         conversation.messages.length + 1);
       const size = number(url.searchParams.get('limit'), 1, 100, 50);
+      const pending = page(conversation.id, before, size);
+      if (pending) {
+        const result = await pending;
+        await committed();
+        authorize(req);
+        conversationFor(state, cid, uid);
+        return json(res, 200, result);
+      }
       const end = Math.min(before - 1, conversation.messages.length);
       const start = Math.max(end - size, 0);
       return json(res, 200, {messages: conversation.messages.slice(start, end).reverse(),

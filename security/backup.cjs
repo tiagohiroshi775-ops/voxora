@@ -6,7 +6,8 @@ const MAGIC=Buffer.from('VOXORA-BACKUP-1\n');
 function encrypt(payload,key){if(key.length!==32)throw Error('Invalid backup key');const iv=crypto.randomBytes(12);const cipher=crypto.createCipheriv('aes-256-gcm',key,iv);cipher.setAAD(MAGIC);const data=Buffer.concat([cipher.update(Buffer.from(JSON.stringify(payload))),cipher.final()]);return Buffer.concat([MAGIC,iv,cipher.getAuthTag(),data]);}
 function decrypt(data,key){if(key.length!==32||data.length<MAGIC.length+28||!data.subarray(0,MAGIC.length).equals(MAGIC))throw Error('Invalid backup');const n=MAGIC.length;const cipher=crypto.createDecipheriv('aes-256-gcm',key,data.subarray(n,n+12));cipher.setAAD(MAGIC);cipher.setAuthTag(data.subarray(n+12,n+28));return JSON.parse(Buffer.concat([cipher.update(data.subarray(n+28)),cipher.final()]).toString('utf8'));}
 async function main() {
-  const [mode,file] = process.argv.slice(2);
+  const [mode,file,option] = process.argv.slice(2);
+  if (option && (option !== '--record-status' || mode !== 'create')) throw Error('Invalid option');
   const hex = process.env.VOXORA_BACKUP_KEY || '';
   if (!/^[a-f0-9]{64}$/i.test(hex) || !file) throw Error('Set VOXORA_BACKUP_KEY and specify an output file');
   const key = Buffer.from(hex, 'hex');
@@ -37,8 +38,15 @@ async function main() {
     }
     await client.query('COMMIT');
     const bytes = encrypt(backup,key);
-    decrypt(bytes,key);
     fs.writeFileSync(file,bytes,{mode:0o600,flag:'wx'});
+    decrypt(fs.readFileSync(file),key);
+    if (option === '--record-status') {
+      await client.query(`
+        INSERT INTO voxora_backup_status (id, verified_at, revision) VALUES (1, $1, $2)
+        ON CONFLICT (id) DO UPDATE SET verified_at = EXCLUDED.verified_at, revision = EXCLUDED.revision
+        WHERE voxora_backup_status.verified_at < EXCLUDED.verified_at
+      `, [new Date(), backup.revision]);
+    }
     console.log('Encrypted backup created');
   } finally {
     await client.end();

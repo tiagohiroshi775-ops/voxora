@@ -36,8 +36,6 @@ async function runIsolated(run, databaseUrl = '') {
     VOXORA_BIND_HOST: '127.0.0.1',
     VOXORA_TOTP_KEY: randomBytes(32).toString('hex'),
     VOXORA_TEST_PROFILE: join(dir, 'electron'),
-    XDG_CONFIG_HOME: join(dir, 'config'),
-    XDG_CACHE_HOME: join(dir, 'cache'),
   };
   const server = start(process.execPath, ['server.js'], env, true);
   let timer;

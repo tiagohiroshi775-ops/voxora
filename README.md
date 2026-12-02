@@ -10,7 +10,7 @@ Dados locais existentes, se ainda acessíveis na primeira inicialização e se o
 
 ## Local
 
-Node.js 20+: `npm install`, `npm test`, `npm start` e http://localhost:3000. Sem DATABASE_URL, dados locais ficam em data/db.json. Mantenha essa pasta privada e faça backups. Para testar PostgreSQL, use um banco isolado e não dados reais.
+Node.js 20.9+: `npm install`, `npm test`, `npm start` e http://localhost:3000. Sem DATABASE_URL, dados locais ficam em data/db.json. Mantenha essa pasta privada e faça backups. Para testar PostgreSQL, use um banco isolado e não dados reais.
 
 ## Voz
 
@@ -22,3 +22,9 @@ Use o endereço HTTPS: botão Instalar Voxora (Android/Chrome/Edge) ou Compartil
 
 ## Backup automático
 O workflow exige secrets DATABASE_URL e VOXORA_BACKUP_KEY no GitHub Actions. Nunca coloque credenciais no repositório. Backups AES-256-GCM sem sessões, verificados após criação, armazenados como artefatos criptografados por 30 dias. A execução agendada só ocorre na branch padrão. Não restaure sobre produção; teste em banco isolado. Confirme execução e integridade antes de considerar o backup ativo.
+
+
+## API social da Voxora 1.6
+
+Consulte [o contrato das rotas sociais](social/README.md) para integrar pesquisa, amizades,
+presença, conversas privadas e upload de imagens.

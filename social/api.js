@@ -16,7 +16,8 @@ module.exports = function createSocialApi(deps) {
 
   function userResult(state, viewer, target) {
     return {id: target.id, username: target.username, name: target.name,
-      online: deps.canSeePresence(viewer,target.id,state) && isOnline(target.id)};
+      online: deps.canSeePresence(viewer,target.id,state) && isOnline(target.id),
+      avatar: target.avatar && friends(state, viewer, target.id) ? '/api/avatar/' + target.id + '?v=' + target.avatar : null};
   }
 
   function conversationFor(state, cid, uid) {
@@ -46,6 +47,8 @@ module.exports = function createSocialApi(deps) {
       id: conversation.id,
       kind: conversation.kind,
       title: conversation.title,
+      artwork: conversation.artwork,
+      owner: conversation.kind === 'group' ? Object.keys(conversation.members)[0] : undefined,
       participants: Object.keys(conversation.members),
       lastRead: cursor,
       unread: conversation.messages.reduce((count, message) =>
@@ -161,6 +164,44 @@ module.exports = function createSocialApi(deps) {
     res.end(image.bytes);
   }
 
+  function artworkTarget(state, type, id, uid) {
+    if (type === 'conversation') {
+      const conversation = conversationFor(state, id, uid);
+      if (conversation.kind !== 'group') fail(404, 'Grupo privado não encontrado.');
+      const members = Object.keys(conversation.members);
+      return {target: conversation, owner: members[0], members};
+    }
+    const group = db().groups.find(entry => entry.id === id && entry.members.includes(uid));
+    if (!group) fail(404, 'Servidor não encontrado.');
+    return {target: group, owner: group.owner, members: group.members};
+  }
+
+  async function updateArtwork(req, res, url, state, uid, type, id, slot) {
+    const check = () => {
+      const access = artworkTarget(state, type, id, uid);
+      if (access.owner !== uid) fail(403, 'Apenas o proprietário pode alterar a imagem.');
+      return access;
+    };
+    check();
+    const remove = url.searchParams.get('remove') === '1';
+    limit('social-artwork:' + uid, 8, 60_000);
+    if (remove) await body(req);
+    const image = remove ? null : await readImage(req, fail);
+    await committed();
+    authorize(req);
+    const {target, members} = check();
+    const old = target.artwork?.[slot];
+    const artwork = {...target.artwork};
+    const file = image && attachment(id, image);
+    if (file) artwork[slot] = file.ref;
+    else delete artwork[slot];
+    target.artwork = artwork;
+    await save(file?.blob, old?.id);
+    notify(members, 'social-refresh', {});
+    if (type === 'server') deps.refreshLegacy();
+    return json(res, 200, {artwork});
+  }
+
   async function route(req, res, url, session) {
     const uid = session.user.id;
     const state = db().social;
@@ -241,6 +282,11 @@ module.exports = function createSocialApi(deps) {
       return json(res, 200, {notifications: notifications.slice(0, 50)});
     }
 
+    const artworkRoute = path.match(/^\/api\/social\/artwork\/(server|conversation)\/([^/]+)\/(icon|banner)$/);
+    if (method === 'POST' && artworkRoute && uuid.test(artworkRoute[2])) {
+      return updateArtwork(req, res, url, state, uid, ...artworkRoute.slice(1));
+    }
+
     const imageId = path.match(/^\/api\/social\/images\/([^/]+)$/)?.[1];
     if (method === 'GET' && imageId && uuid.test(imageId)) {
       // The scope comes from the persisted blob, never from caller-supplied input.
@@ -250,7 +296,10 @@ module.exports = function createSocialApi(deps) {
       if (!scope) fail(404, 'Imagem não encontrada.');
       const checkScope = () => {
         if (Object.hasOwn(state.conversations, scope)) conversationFor(state, scope, uid);
-        else {
+        else if (db().groups.some(group => group.id === scope)) {
+          const {target} = artworkTarget(state, 'server', scope, uid);
+          if (!Object.values(target.artwork || {}).some(image => image.id === imageId)) fail(404, 'Imagem não encontrada.');
+        } else {
           const group = db().groups.find(entry => entry.channels.some(channel => channel.id === scope));
           if (!group) fail(404, 'Imagem não encontrada.');
           try { findRoom(group.id, scope, uid); }

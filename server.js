@@ -67,12 +67,13 @@ const id = () => crypto.randomUUID();
 const code = () => { let c; do {c=crypto.randomBytes(5).toString('hex').toUpperCase()} while(db.groups.some(g=>g.code===c||g.channels.some(r=>r.code===c))); return c; };
 const hash = t => crypto.createHash('sha256').update(t).digest('hex');
 const clean = (v,n=60) => typeof v==='string'?v.trim().slice(0,n):'';
-async function save(image){
+async function save(image, replaced){
   if(storageBroken)fail(503,'Banco indisponível. Tente novamente mais tarde.');
   if (!pool && image) {
     db.localImages ??= {};
     db.localImages[image.id] = {...image, bytes: image.bytes.toString('base64')};
   }
+  if (!pool && replaced && db.localImages) delete db.localImages[replaced];
   const payload=JSON.stringify(db);
   if(!pool){
     try {
@@ -93,7 +94,7 @@ async function save(image){
   }
   const work=writeQueue.then(async()=>{
     if(storageBroken)throw Error('Banco indisponível');
-    if (!image) {
+    if (!image && !replaced) {
       revision = await update(pool);
       return;
     }
@@ -101,8 +102,9 @@ async function save(image){
     try {
       await client.query('BEGIN');
       const next = await update(client);
-      await client.query('INSERT INTO voxora_images (id,scope,mime,bytes) VALUES ($1,$2,$3,$4)',
+      if (image) await client.query('INSERT INTO voxora_images (id,scope,mime,bytes) VALUES ($1,$2,$3,$4)',
         [image.id,image.scope,image.mime,image.bytes]);
+      if (replaced) await client.query('DELETE FROM voxora_images WHERE id=$1', [replaced]);
       await client.query('COMMIT');
       revision = next;
     } catch (error) {
@@ -134,7 +136,7 @@ function member(g,u){return g.members.includes(u);}
 function accessible(c,u,g){return member(g,u)&&(!c.private||c.allowed.includes(u)||g.owner===u);}
 function findGroup(gid,u){const g=db.groups.find(x=>x.id===gid);if(!g||!member(g,u))fail(404,'Grupo não encontrado.');return g;}
 function findRoom(gid,cid,u){const g=findGroup(gid,u);const c=g.channels.find(x=>x.id===cid);if(!c||!accessible(c,u,g))fail(403,'Você não tem acesso a este canal.');return {g,c};}
-function snapshot(uid){return {me:ownView(db.users.find(u=>u.id===uid)),groups:db.groups.filter(g=>member(g,uid)).map(g=>({id:g.id,name:g.name,owner:g.owner,code:g.code,members:g.members.map(m=>({...userView(db.users.find(u=>u.id===m)),online:canSeePresence(uid,m,db.social,true)&&isOnline(m)})),channels:g.channels.filter(c=>accessible(c,uid,g)).map(c=>({id:c.id,name:c.name,type:c.type,private:c.private,code:c.owner===uid||g.owner===uid?c.code:undefined,owner:c.owner,messages:c.type==='text'?c.messages.slice(-150):undefined,participants:[...online.values()].filter(p=>p.room===c.id).map(p=>({user:p.uid,...userView(db.users.find(u=>u.id===p.uid)),id:p.id,muted:p.muted,screen:p.screen,camera:!!p.camera}))}))}))};}
+function snapshot(uid){return {me:ownView(db.users.find(u=>u.id===uid)),groups:db.groups.filter(g=>member(g,uid)).map(g=>({id:g.id,name:g.name,owner:g.owner,artwork:g.artwork,code:g.code,members:g.members.map(m=>({...userView(db.users.find(u=>u.id===m)),online:canSeePresence(uid,m,db.social,true)&&isOnline(m)})),channels:g.channels.filter(c=>accessible(c,uid,g)).map(c=>({id:c.id,name:c.name,type:c.type,private:c.private,code:c.owner===uid||g.owner===uid?c.code:undefined,owner:c.owner,messages:c.type==='text'?c.messages.slice(-150):undefined,participants:[...online.values()].filter(p=>p.room===c.id).map(p=>({user:p.uid,...userView(db.users.find(u=>u.id===p.uid)),id:p.id,muted:p.muted,screen:p.screen,camera:!!p.camera}))}))}))};}
 function emit(p,event,data){if(!p.res.destroyed)p.res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);}
 function broadcast(){for(const p of online.values())emit(p,'state',snapshot(p.uid));}
 function live(client) {
@@ -211,7 +213,7 @@ const server=http.createServer(async(req,res)=>{try{
       authorize(req);
       return await socialApi(req,res,url,s);
     }
-    if(p.startsWith('/api/avatar/')&&method==='GET') {const target=db.users.find(u=>u.id===p.slice('/api/avatar/'.length));if(!target?.avatar||!(target.id===uid||db.groups.some(g=>member(g,uid)&&member(g,target.id))))fail(404,'Foto não encontrada.');if(!target.avatarData)fail(404,'Foto não encontrada.');res.writeHead(200,{'Content-Type':'image/jpeg','Cache-Control':'private, no-cache'});return res.end(Buffer.from(target.avatarData,'base64'));}
+    if(p.startsWith('/api/avatar/')&&method==='GET') {const target=db.users.find(u=>u.id===p.slice('/api/avatar/'.length));if(!target?.avatar||!(target.id===uid||socialState.friends(db.social,uid,target.id)||db.groups.some(g=>member(g,uid)&&member(g,target.id))))fail(404,'Foto não encontrada.');if(!target.avatarData)fail(404,'Foto não encontrada.');res.writeHead(200,{'Content-Type':'image/jpeg','Cache-Control':'private, no-cache'});return res.end(Buffer.from(target.avatarData,'base64'));}
     if(p==='/api/state'&&method==='GET'){cookie(req,res,s.token);return json(res,200,snapshot(uid));}
     if(p==='/api/ice'&&method==='GET'){let iceServers=[{urls:'stun:stun.l.google.com:19302'},{urls:'stun:stun1.l.google.com:19302'}];if(process.env.TURN_URL&&process.env.TURN_USERNAME&&process.env.TURN_CREDENTIAL)iceServers.push({urls:process.env.TURN_URL,username:process.env.TURN_USERNAME,credential:process.env.TURN_CREDENTIAL});return json(res,200,{iceServers});}
     if(p==='/api/events'&&method==='GET'){
@@ -255,6 +257,6 @@ const server=http.createServer(async(req,res)=>{try{
     }
     broadcast();return json(res,200,{ok:true,...result,state:snapshot(uid)});
   }
-  if(method!=='GET'&&method!=='HEAD')fail(405,'Método inválido.');const files={'/':'index.html','/index.html':'index.html','/style.css':'style.css','/app.js':'app.js','/logo.svg':'logo.svg','/pitch-worklet.js':'pitch-worklet.js','/manifest.webmanifest':'manifest.webmanifest','/sw.js':'sw.js','/icon-192.png':'icon-192.png','/icon-512.png':'icon-512.png'};const name=files[p];if(!name)fail(404,'Página não encontrada.');const mime={html:'text/html; charset=utf-8',css:'text/css; charset=utf-8',js:'application/javascript; charset=utf-8',svg:'image/svg+xml',png:'image/png',webmanifest:'application/manifest+json'};res.writeHead(200,{'Content-Type':mime[name.split('.').pop()],'Cache-Control':'no-cache'});res.end(method==='HEAD'?undefined:fs.readFileSync(path.join(ROOT,name)));
+  if(method!=='GET'&&method!=='HEAD')fail(405,'Método inválido.');const files={'/':'index.html','/index.html':'index.html','/style.css':'style.css','/app.js':'app.js','/social-interface.js':'social-interface.js','/social-interface.css':'social-interface.css','/logo.svg':'logo.svg','/pitch-worklet.js':'pitch-worklet.js','/manifest.webmanifest':'manifest.webmanifest','/sw.js':'sw.js','/icon-192.png':'icon-192.png','/icon-512.png':'icon-512.png'};const name=files[p];if(!name)fail(404,'Página não encontrada.');const mime={html:'text/html; charset=utf-8',css:'text/css; charset=utf-8',js:'application/javascript; charset=utf-8',svg:'image/svg+xml',png:'image/png',webmanifest:'application/manifest+json'};res.writeHead(200,{'Content-Type':mime[name.split('.').pop()],'Cache-Control':'no-cache'});res.end(method==='HEAD'?undefined:fs.readFileSync(path.join(ROOT,name)));
 }catch(e){if(!res.headersSent)json(res,e.status||500,{error:e.status?e.message:'Erro interno do servidor.'});else res.end();if(!e.status)console.error(JSON.stringify({event:'request_failure',status:500,time:new Date().toISOString()}));}});
 initStorage().then(()=>server.listen(Number(process.env.PORT)||3000,'0.0.0.0',()=>console.log('Voxora disponível na porta '+(process.env.PORT||3000)))).catch(e=>{console.error('Falha ao inicializar armazenamento:',e.message);process.exit(1);});

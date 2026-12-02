@@ -22,3 +22,12 @@ Use o endereço HTTPS: botão Instalar Voxora (Android/Chrome/Edge) ou Compartil
 
 ## Backup automático
 O workflow exige secrets DATABASE_URL e VOXORA_BACKUP_KEY no GitHub Actions. Nunca coloque credenciais no repositório. Backups AES-256-GCM sem sessões, verificados após criação, armazenados como artefatos criptografados por 30 dias. A execução agendada só ocorre na branch padrão. Não restaure sobre produção; teste em banco isolado. Confirme execução e integridade antes de considerar o backup ativo.
+
+### Testes isolados
+
+- Na raiz, execute `npm ci --ignore-scripts` e `npm test`. As auditorias completas são `npm audit` na raiz e em `desktop/`, após instalar as respectivas dependências.
+- Para navegador, execute `npx --no-install playwright install --with-deps chromium` em Linux e depois `npm run test:browser`. Em uma rede restrita, o download também precisa alcançar os destinos de redirecionamento do CDN. Se houver um Chromium local compatível, informe o caminho em `VOXORA_TEST_CHROMIUM`. Use `DEBUG=pw:browser` para registrar a saída do navegador e o sinal de encerramento.
+- Para a paridade Electron no Windows, instale as dependências e o binário conforme o README do desktop e execute `npm run test:desktop` a partir da raiz. O workflow gera e calcula o SHA-256 do instalador NSIS depois dos testes. O empacotamento usa `--publish never`.
+- Navegador, Electron e backup usam uma porta livre em loopback por padrão. Defina `VOXORA_TEST_PORT` entre 1 e 65535 para escolher a porta, ou use `0` para seleção automática. Use portas automáticas ao rodar suítes em paralelo.
+- Para backup/restauração, use uma instância PostgreSQL descartável em `127.0.0.1`, com base vazia e usuário `voxora_test` autorizado a criar outra base. Configure `BACKUP_TEST_DATABASE_URL` e execute `node qa/backup-roundtrip.cjs`. O teste cadastra dados fictícios, restaura o backup em uma segunda base e verifica login, grupo e invalidação da sessão anterior. Descarte a instância de origem após o teste.
+- O teste de mídia do navegador usa conexões WebRTC locais sem STUN/TURN externo. As verificações de fala, áudio de entrada, câmera, compartilhamento, resolução e FPS continuam na suíte. Compare falhas com a frente de chamadas usando a versão do navegador, a etapa e as estatísticas RTP registradas pela suíte.

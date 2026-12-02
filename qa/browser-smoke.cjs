@@ -1,9 +1,10 @@
 const {chromium}=require('playwright');
 const assert=require('node:assert/strict');
+const {trackPage,launchOptions}=require('./browser-runtime.cjs');
 (async()=>{
- const browser=await chromium.launch({args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream','--autoplay-policy=no-user-gesture-required','--disable-background-timer-throttling','--disable-renderer-backgrounding','--disable-backgrounding-occluded-windows']});
+ const browser=await chromium.launch({...launchOptions(),args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream','--autoplay-policy=no-user-gesture-required','--disable-background-timer-throttling','--disable-renderer-backgrounding','--disable-backgrounding-occluded-windows']});
  try{
-  const origin='http://127.0.0.1:3000';
+  const origin=process.env.VOXORA_TEST_ORIGIN;
   const manifest=await (await fetch(origin+'/manifest.webmanifest')).json();assert.equal(manifest.display,'standalone');assert.equal(manifest.icons.length,2);for(const icon of manifest.icons){const r=await fetch(origin+icon.src);assert.ok(r.ok);assert.equal(r.headers.get('content-type'),'image/png');}
   const a=await browser.newContext({bypassCSP:true,permissions:['microphone'],viewport:{width:1440,height:900}}),b=await browser.newContext({bypassCSP:true,permissions:['microphone'],viewport:{width:1440,height:900}});
   async function api(ctx,name,data){const r=await ctx.request.post(origin+'/api/'+name,{data});assert.ok(r.ok(),name+' '+r.status());return r.json();}
@@ -12,7 +13,8 @@ const assert=require('node:assert/strict');
   const g=(await api(a,'groups',{name:'Teste Voxora'})).state.groups[0];
   await api(b,'invite',{code:g.code});
   const voice=g.channels.find(c=>c.type==='voice');
-  const pa=await a.newPage(),pb=await b.newPage();
+  await Promise.all([a,b].map(context=>context.route('**/api/ice',route=>route.fulfill({json:{iceServers:[]}}))));
+  const pa=trackPage(await a.newPage(),'sender'),pb=trackPage(await b.newPage(),'viewer');
   await pa.addInitScript(()=>{
    const gum=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
    Object.defineProperty(navigator.mediaDevices,'getUserMedia',{configurable:true,writable:true,value:async opts=>{if(!opts.audio||opts.video)return gum(opts);const ac=new AudioContext(),osc=ac.createOscillator(),gain=ac.createGain(),dest=ac.createMediaStreamDestination();osc.frequency.value=440;gain.gain.value=0;osc.connect(gain);gain.connect(dest);osc.start();await ac.resume();window.__speechGain=gain;window.__speechContext=ac;return dest.stream;}});
@@ -31,7 +33,19 @@ const assert=require('node:assert/strict');
    await p.getByRole('button',{name:'Entrar na chamada',exact:true}).click();
    await p.locator('#call-dock').waitFor({state:'visible'});
   }
-  const speaker=pb.locator('.person-card').filter({hasText:'test_sender'});await speaker.waitFor();await pa.evaluate(()=>{window.__speechGain.gain.value=.35;});await pa.waitForFunction(()=>lastLevel>.025&&[...document.querySelectorAll('.person-card')].some(n=>n.textContent.includes('test_sender')&&n.classList.contains('is-speaking')),null,{timeout:15000});await pb.waitForFunction(()=>[...document.querySelectorAll('.person-card')].some(n=>n.textContent.includes('test_sender')&&n.classList.contains('is-speaking')),null,{timeout:30000});await pa.evaluate(()=>{window.__speechGain.gain.value=0;});await pb.waitForFunction(()=>[...document.querySelectorAll('.person-card')].some(n=>n.textContent.includes('test_sender')&&!n.classList.contains('is-speaking')),null,{timeout:10000});
+  const speaker=pb.locator('.person-card').filter({hasText:'test_sender'});await speaker.waitFor();await pa.evaluate(()=>{window.__speechGain.gain.value=.35;});await pa.waitForFunction(()=>lastLevel>.025&&[...document.querySelectorAll('.person-card')].some(n=>n.textContent.includes('test_sender')&&n.classList.contains('is-speaking')),null,{timeout:15000});try {
+   await pb.waitForFunction(()=>[...document.querySelectorAll('.person-card')].some(n=>n.textContent.includes('test_sender')&&n.classList.contains('is-speaking')),null,{timeout:30000});
+  } catch (error) {
+   const stats = await pb.evaluate(async () => Promise.all([...peers.values()].map(async ({pc}) => ({
+    connection: pc.connectionState,
+    ice: pc.iceConnectionState,
+    audio: [...(await pc.getStats()).values()]
+      .filter(row => row.type === 'inbound-rtp' && (row.kind || row.mediaType) === 'audio')
+      .map(({packetsReceived, audioLevel, totalAudioEnergy}) => ({packetsReceived, audioLevel, totalAudioEnergy})),
+   })))).catch(() => []);
+   console.error('Remote speaking indicator did not appear:', JSON.stringify(stats));
+   throw error;
+  }await pa.evaluate(()=>{window.__speechGain.gain.value=0;});await pb.waitForFunction(()=>[...document.querySelectorAll('.person-card')].some(n=>n.textContent.includes('test_sender')&&!n.classList.contains('is-speaking')),null,{timeout:10000});
   await pa.evaluate(()=>{const original=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);navigator.mediaDevices.getUserMedia=async opts=>{if(!opts.video)return original(opts);const canvas=document.createElement('canvas');canvas.width=320;canvas.height=180;const ctx=canvas.getContext('2d');let n=0;ctx.fillStyle='#669';ctx.fillRect(0,0,320,180);const stream=canvas.captureStream(15),track=stream.getVideoTracks()[0];const timer=setInterval(()=>{if(track.readyState==='ended'){clearInterval(timer);return;}ctx.fillStyle=n++%2?'#669':'#296';ctx.fillRect(0,0,320,180);},66);return stream;};});
   await pa.locator('#camera').click();await pb.getByRole('button',{name:'Ver câmera',exact:true}).waitFor();assert.equal(await pb.locator('.camera-video').count(),0);await pa.waitForFunction(()=>[...peers.values()][0]?.pc.getTransceivers()[3]?.sender.track===null);await pb.getByRole('button',{name:'Ver câmera',exact:true}).click();await pb.waitForFunction(()=>document.querySelector('.camera-video')?.videoWidth>0,null,{timeout:30000});await pb.getByRole('button',{name:'Ocultar câmera',exact:true}).click();await pa.waitForFunction(()=>[...peers.values()][0]?.pc.getTransceivers()[3]?.sender.track===null);await pa.locator('#camera').click();
   await pa.locator('#share').click();
@@ -113,7 +127,8 @@ const assert=require('node:assert/strict');
   const c=await browser.newContext({bypassCSP:true,permissions:['microphone'],viewport:{width:390,height:844},isMobile:true,hasTouch:true});
   await api(c,'register',{username:'test_third',password:'test-only-1234'});
   await api(c,'invite',{code:g.code});
-  const pc=await c.newPage();await pc.goto(origin);
+  await c.route('**/api/ice',route=>route.fulfill({json:{iceServers:[]}}));
+  const pc=trackPage(await c.newPage(),'third participant');await pc.goto(origin);
   await pc.locator('#app').waitFor({state:'visible'});
   await pc.locator('.group-button').first().click();
   await pc.locator('#channels .channel').filter({hasText:voice.name}).click();

@@ -1,9 +1,9 @@
 const {chromium}=require('playwright');
 const assert=require('node:assert/strict');
 (async()=>{
- const browser=await chromium.launch({args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream','--autoplay-policy=no-user-gesture-required','--disable-background-timer-throttling','--disable-renderer-backgrounding','--disable-backgrounding-occluded-windows']});
+ const browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE||undefined,args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream','--autoplay-policy=no-user-gesture-required','--disable-background-timer-throttling','--disable-renderer-backgrounding','--disable-backgrounding-occluded-windows']});
  try{
-  const origin='http://127.0.0.1:3000';
+  const origin='http://127.0.0.1:'+Number(process.env.PORT||3000);
   const manifest=await (await fetch(origin+'/manifest.webmanifest')).json();assert.equal(manifest.display,'standalone');assert.equal(manifest.icons.length,2);for(const icon of manifest.icons){const r=await fetch(origin+icon.src);assert.ok(r.ok);assert.equal(r.headers.get('content-type'),'image/png');}
   const a=await browser.newContext({bypassCSP:true,permissions:['microphone'],viewport:{width:1440,height:900}}),b=await browser.newContext({bypassCSP:true,permissions:['microphone'],viewport:{width:1440,height:900}});
   async function api(ctx,name,data){const r=await ctx.request.post(origin+'/api/'+name,{data});assert.ok(r.ok(),name+' '+r.status());return r.json();}
@@ -32,6 +32,16 @@ const assert=require('node:assert/strict');
    await p.locator('#call-dock').waitFor({state:'visible'});
   }
   const speaker=pb.locator('.person-card').filter({hasText:'test_sender'});await speaker.waitFor();await pa.evaluate(()=>{window.__speechGain.gain.value=.35;});await pa.waitForFunction(()=>lastLevel>.025&&[...document.querySelectorAll('.person-card')].some(n=>n.textContent.includes('test_sender')&&n.classList.contains('is-speaking')),null,{timeout:15000});await pb.waitForFunction(()=>[...document.querySelectorAll('.person-card')].some(n=>n.textContent.includes('test_sender')&&n.classList.contains('is-speaking')),null,{timeout:30000});await pa.evaluate(()=>{window.__speechGain.gain.value=0;});await pb.waitForFunction(()=>[...document.querySelectorAll('.person-card')].some(n=>n.textContent.includes('test_sender')&&!n.classList.contains('is-speaking')),null,{timeout:10000});
+  await pa.evaluate(()=>micContext.suspend());
+  await pb.evaluate(()=>remoteAudioContext.suspend());
+  await pb.waitForFunction(()=>{const entry=[...peers.values()][0]?.audioOutput[0];return entry?.a.readyState>=2&&!entry.a.paused&&!entry.a.muted;});
+  await pa.locator('.voice-hero h2').click();
+  await pb.locator('.voice-hero h2').click();
+  await pa.waitForFunction(()=>micContext.state==='running');
+  await pb.waitForFunction(()=>remoteAudioContext.state==='running');
+  await pa.evaluate(()=>{window.__speechGain.gain.value=.35;});
+  await pb.waitForFunction(()=>[...document.querySelectorAll('.person-card')].some(node=>node.textContent.includes('test_sender')&&node.classList.contains('is-speaking')),null,{timeout:15000});
+  await pa.evaluate(()=>{window.__speechGain.gain.value=0;});
   await pa.evaluate(()=>{const original=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);navigator.mediaDevices.getUserMedia=async opts=>{if(!opts.video)return original(opts);const canvas=document.createElement('canvas');canvas.width=320;canvas.height=180;const ctx=canvas.getContext('2d');let n=0;ctx.fillStyle='#669';ctx.fillRect(0,0,320,180);const stream=canvas.captureStream(15),track=stream.getVideoTracks()[0];const timer=setInterval(()=>{if(track.readyState==='ended'){clearInterval(timer);return;}ctx.fillStyle=n++%2?'#669':'#296';ctx.fillRect(0,0,320,180);},66);return stream;};});
   await pa.locator('#camera').click();await pb.getByRole('button',{name:'Ver câmera',exact:true}).waitFor();assert.equal(await pb.locator('.camera-video').count(),0);await pa.waitForFunction(()=>[...peers.values()][0]?.pc.getTransceivers()[3]?.sender.track===null);await pb.getByRole('button',{name:'Ver câmera',exact:true}).click();await pb.waitForFunction(()=>document.querySelector('.camera-video')?.videoWidth>0,null,{timeout:30000});await pb.getByRole('button',{name:'Ocultar câmera',exact:true}).click();await pa.waitForFunction(()=>[...peers.values()][0]?.pc.getTransceivers()[3]?.sender.track===null);await pa.locator('#camera').click();
   await pa.locator('#share').click();
@@ -39,6 +49,20 @@ const assert=require('node:assert/strict');
   const card=pb.locator('.stream-card').first();
   await card.waitFor({timeout:20000});
   await pb.waitForFunction(()=>document.querySelector('.stream-card video')?.videoWidth>0,{},{timeout:30000});
+  const hasColoredVideo=()=>{
+   const video=document.querySelector('.stream-card video');
+   if(!video||video.readyState<2||!video.videoWidth)return false;
+   const canvas=document.createElement('canvas');canvas.width=8;canvas.height=8;
+   const ctx=canvas.getContext('2d');ctx.drawImage(video,0,0,8,8);
+   const pixel=ctx.getImageData(4,4,1,1).data;
+   return pixel[1]>40||pixel[2]>40;
+  };
+  await pb.waitForFunction(hasColoredVideo);
+  await pa.evaluate(async()=>{await [...peers.values()][0].pc.getTransceivers()[1].sender.replaceTrack(null);});
+  await pb.waitForFunction(()=>[...peers.values()][0].screenAttempts>0,null,{timeout:18000});
+  await pa.waitForFunction(()=>[...peers.values()][0].pc.getTransceivers()[1].sender.track===screen.getVideoTracks()[0]);
+  await pb.waitForFunction(()=>[...peers.values()][0].screenRecoveryMessage==='');
+  await pb.waitForFunction(hasColoredVideo);
   assert.equal(await card.getByRole('slider',{name:'Tamanho da tela da transmissão'}).count(),0);
   assert.ok(await card.locator('video').evaluate(v=>v.videoWidth>0));
   const play=card.getByRole('button',{name:'Pausar transmissão'});await play.click();assert.ok(await card.locator('video').evaluate(v=>v.paused));await card.getByRole('button',{name:'Reproduzir transmissão'}).click();await pb.waitForFunction(()=>!document.querySelector('.stream-card video').paused);
@@ -124,6 +148,19 @@ const assert=require('node:assert/strict');
   await pc.locator('#accept-call').click();await pc.locator('#incoming-call').waitFor({state:'hidden'});
   await api(a,'message',{group:g.id,channel:g.channels.find(ch=>ch.type==='text').id,text:'Teste notificação'});await pc.waitForFunction(()=>window.__notices.includes('message'));
   for(const p of [pa,pb])await p.waitForFunction(()=>window.__joinCues.length===1&&window.__joinOscillators===3);
+  await pc.waitForFunction(()=>[...peers.values()].some(p=>p.pc.connectionState==='connected'));
+  assert.equal(await pc.locator('.stream-card').count(),0);
+  await pa.waitForFunction(()=>[...peers.values()].filter(p=>p.pc.getTransceivers()[1]?.sender.track).length===1);
+  await pc.getByRole('button',{name:'Assistir transmissão',exact:true}).click();
+  await pa.waitForFunction(()=>[...peers.values()].filter(p=>p.pc.getTransceivers()[1]?.sender.track).length===2);
+  await pc.waitForFunction(hasColoredVideo);
+  await pc.getByRole('button',{name:'Parar de assistir',exact:true}).click();
+  await pa.waitForFunction(()=>[...peers.values()].filter(p=>p.pc.getTransceivers()[1]?.sender.track).length===1);
+  assert.equal(await pc.locator('.stream-card').count(),0);
+  await pc.getByRole('button',{name:'Assistir transmissão',exact:true}).click();
+  await pc.waitForFunction(hasColoredVideo);
+  await pc.getByRole('button',{name:'Parar de assistir',exact:true}).click();
+  await pb.waitForFunction(hasColoredVideo);
   await pc.locator('#mute').click();
   for(const p of [pa,pb]){await p.waitForFunction(()=>voiceRoom().participants.some(x=>x.name==='test_third'&&x.muted));assert.equal(await p.evaluate(()=>window.__joinCues.length),1);}
   await pc.locator('#leave').click();

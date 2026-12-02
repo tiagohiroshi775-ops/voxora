@@ -4,7 +4,7 @@ const {app,screen}=require('electron');
 app.commandLine.appendSwitch('use-fake-device-for-media-stream');
 app.commandLine.appendSwitch('use-fake-ui-for-media-stream');
 const {startDesktop}=require('../desktop/runtime.cjs');
-const origin='http://127.0.0.1:3000';
+const origin='http://127.0.0.1:'+Number(process.env.PORT||3000);
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function waitFor(fn,timeout=12000,label='condition'){const end=Date.now()+timeout;while(Date.now()<end){if(await fn())return;await delay(100);}throw Error('Desktop parity timed out: '+label);}
 (async()=>{

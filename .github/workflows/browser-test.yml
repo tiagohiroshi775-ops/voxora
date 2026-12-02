@@ -1,8 +1,8 @@
-name: Voxora 1.5 browser smoke test
+name: Voxora browser smoke test
 on:
   push:
-    branches: [voxora-1.5]
-    paths: ['public/**', 'server.js', 'qa/**', '.github/workflows/browser-test.yml']
+    branches: [voxora-1.5, voxora-1.6-calls]
+    paths: ['desktop/**', 'public/**', 'server.js', 'qa/**', '.github/workflows/browser-test.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -31,4 +31,5 @@ jobs:
             sleep 1
           done
           exit 1
+      - run: node qa/call-permissions.cjs
       - run: node qa/browser-smoke.cjs

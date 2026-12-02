@@ -1,7 +1,7 @@
 const {chromium}=require('playwright');
 const assert=require('node:assert/strict');
 (async()=>{
- const browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE||undefined,args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream','--autoplay-policy=no-user-gesture-required','--disable-background-timer-throttling','--disable-renderer-backgrounding','--disable-backgrounding-occluded-windows']});
+ const browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE||undefined,args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream','--disable-background-timer-throttling','--disable-renderer-backgrounding','--disable-backgrounding-occluded-windows']});
  try{
   const origin='http://127.0.0.1:'+Number(process.env.PORT||3000);
   const manifest=await (await fetch(origin+'/manifest.webmanifest')).json();assert.equal(manifest.display,'standalone');assert.equal(manifest.icons.length,2);for(const icon of manifest.icons){const r=await fetch(origin+icon.src);assert.ok(r.ok);assert.equal(r.headers.get('content-type'),'image/png');}
@@ -32,9 +32,15 @@ const assert=require('node:assert/strict');
    await p.locator('#call-dock').waitFor({state:'visible'});
   }
   const speaker=pb.locator('.person-card').filter({hasText:'test_sender'});await speaker.waitFor();await pa.evaluate(()=>{window.__speechGain.gain.value=.35;});await pa.waitForFunction(()=>lastLevel>.025&&[...document.querySelectorAll('.person-card')].some(n=>n.textContent.includes('test_sender')&&n.classList.contains('is-speaking')),null,{timeout:15000});await pb.waitForFunction(()=>[...document.querySelectorAll('.person-card')].some(n=>n.textContent.includes('test_sender')&&n.classList.contains('is-speaking')),null,{timeout:30000});await pa.evaluate(()=>{window.__speechGain.gain.value=0;});await pb.waitForFunction(()=>[...document.querySelectorAll('.person-card')].some(n=>n.textContent.includes('test_sender')&&!n.classList.contains('is-speaking')),null,{timeout:10000});
-  await pa.evaluate(()=>micContext.suspend());
+  await pa.evaluate(()=>{window.__speechGain.gain.value=.35;});
+  const remoteVoicePlaying=()=>{
+   const entry=[...peers.values()][0]?.audioOutput[0];
+   return entry?.a.readyState>=2&&!entry.a.paused&&!entry.a.muted;
+  };
+  await pb.waitForFunction(remoteVoicePlaying);
   await pb.evaluate(()=>remoteAudioContext.suspend());
-  await pb.waitForFunction(()=>{const entry=[...peers.values()][0]?.audioOutput[0];return entry?.a.readyState>=2&&!entry.a.paused&&!entry.a.muted;});
+  await pb.waitForFunction(remoteVoicePlaying);
+  await pa.evaluate(()=>micContext.suspend());
   await pa.locator('.voice-hero h2').click();
   await pb.locator('.voice-hero h2').click();
   await pa.waitForFunction(()=>micContext.state==='running');
@@ -161,6 +167,20 @@ const assert=require('node:assert/strict');
   await pc.waitForFunction(hasColoredVideo);
   await pc.getByRole('button',{name:'Parar de assistir',exact:true}).click();
   await pb.waitForFunction(hasColoredVideo);
+  await pa.waitForFunction(()=>[...peers.values()].filter(p=>p.pc.getTransceivers()[2]?.sender.track).length===1);
+  await pa.locator('#camera').click();
+  await pb.getByRole('button',{name:'Ver câmera',exact:true}).click();
+  await pb.waitForFunction(()=>document.querySelector('.camera-video')?.videoWidth>0);
+  await pc.getByRole('button',{name:'Ver câmera',exact:true}).waitFor();
+  assert.equal(await pc.locator('.camera-video').count(),0);
+  await pa.waitForFunction(()=>[...peers.values()].filter(p=>p.pc.getTransceivers()[3]?.sender.track).length===1);
+  await pc.getByRole('button',{name:'Ver câmera',exact:true}).click();
+  await pc.waitForFunction(()=>document.querySelector('.camera-video')?.videoWidth>0);
+  await pa.waitForFunction(()=>[...peers.values()].filter(p=>p.pc.getTransceivers()[3]?.sender.track).length===2);
+  await pc.getByRole('button',{name:'Ocultar câmera',exact:true}).click();
+  await pa.waitForFunction(()=>[...peers.values()].filter(p=>p.pc.getTransceivers()[3]?.sender.track).length===1);
+  await pb.waitForFunction(()=>document.querySelector('.camera-video')?.videoWidth>0);
+  await pa.locator('#camera').click();
   await pc.locator('#mute').click();
   for(const p of [pa,pb]){await p.waitForFunction(()=>voiceRoom().participants.some(x=>x.name==='test_third'&&x.muted));assert.equal(await p.evaluate(()=>window.__joinCues.length),1);}
   await pc.locator('#leave').click();

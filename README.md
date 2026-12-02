@@ -1,4 +1,4 @@
-# Voxora 1.3 — Seu espaço, sua voz.
+# Voxora 1.6 — Seu espaço, sua voz.
 
 Login e cadastro por usuário único e senha, sem e-mail. Nome de exibição e foto são editáveis no perfil. Sessões são mantidas por cookie HttpOnly de até 400 dias, renovado ao retornar; logout, exclusão, limpeza de cookies ou troca de senha em outro dispositivo podem exigir login. Não há recuperação de senha por e-mail.
 

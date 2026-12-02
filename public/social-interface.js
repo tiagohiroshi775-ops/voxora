@@ -8,15 +8,14 @@ const socialInterface = (() => {
   const drafts = new Map();
   let relationships = [], blocks = [], conversations = [];
   let current, filter = 'all', timer, revision = 0;
-  let loaded = false, firstPage = true, before = null, queryResults = [];
+  let loaded = false, firstPage = true, before = null, queryResults = [], searchTerm = '';
 
   const request = (path, body) => api('social/' + path, body);
   const pathFor = id => 'conversations/' + encodeURIComponent(id);
   const friends = () => relationships.filter(relation => relation.status === 'accepted');
-  const contacts = () => new Map(relationships.map(({user}) => [user.id, user]));
   const action = (name, run, css = 'secondary') => button(css, name, safe(run));
   const title = conversation => conversation.title ||
-    contacts().get(conversation.participants.find(id => id !== state.me.id))?.name ||
+    conversation.profiles?.find(user => user.id !== state.me.id)?.name ||
     (conversation.lastMessage?.user !== state.me.id && conversation.lastMessage?.name) ||
     'Conversa direta';
 
@@ -96,6 +95,7 @@ const socialInterface = (() => {
     before = null;
     $('app').classList.remove('show-sidebar');
     render();
+    if (innerWidth <= 680) $('content').querySelector('h1')?.focus();
     refreshSoon();
   }
 
@@ -142,7 +142,7 @@ const socialInterface = (() => {
 
   function renderSidebar() {
     const node = $('channels');
-    const signature = JSON.stringify([filter, current, conversations.map(({id, title, unread, artwork}) => [id, title, unread, artwork]), relationships, loaded]);
+    const signature = JSON.stringify([filter, current, conversations.map(({id, title, unread, artwork, profiles}) => [id, title, unread, artwork, profiles]), relationships, loaded]);
     if (node.dataset.socialSignature === signature && node.querySelector('.vox-social-nav')) return;
     node.dataset.socialSignature = signature;
     const nav = el('nav', 'vox-social-nav');
@@ -155,6 +155,7 @@ const socialInterface = (() => {
         filter = key;
         $('app').classList.remove('show-sidebar');
         render();
+        if (innerWidth <= 680) $('content').querySelector('h1')?.focus();
       }, 'channel');
       if (!current && key === filter) option.setAttribute('aria-current', 'page');
       nav.append(option);
@@ -186,10 +187,14 @@ const socialInterface = (() => {
   function directory(root) {
     const section = el('section', 'vox-social-directory');
     const heading = {all: 'Amigos', online: 'Amigos online', requests: 'Solicitações', blocked: 'Bloqueados'};
-    section.append(el('h1', '', heading[filter]));
+    const title = el('h1', '', heading[filter]);
+    title.tabIndex = -1;
+    section.append(title);
     const form = el('form', 'vox-social-search');
     const input = el('input');
     input.type = 'search';
+    input.value = searchTerm;
+    input.addEventListener('input', () => { searchTerm = input.value; });
     input.placeholder = 'Buscar por nome de usuário';
     input.setAttribute('aria-label', input.placeholder);
     input.minLength = 2;
@@ -281,6 +286,7 @@ const socialInterface = (() => {
       download.download = 'voxora-' + attachment.id + '.' + formats.get(attachment.mime);
       imageDialog(source, 'Imagem anexada', download);
     }, 'Ampliar imagem');
+    thumbnail.setAttribute('aria-label', 'Ampliar imagem');
     thumbnail.append(photo);
     return thumbnail;
   }
@@ -466,7 +472,9 @@ const socialInterface = (() => {
       panel = el('section', 'vox-social-chat');
       panel.dataset.conversation = id;
       const header = el('header', 'vox-social-chat-head');
-      header.append(el('h1', '', title(conversation)));
+      const heading = el('h1', '', title(conversation));
+      heading.tabIndex = -1;
+      header.append(heading);
       if (conversation.kind === 'group') {
         header.append(action('Sair da conversa', async () => {
           if (!confirm('Sair desta conversa?')) return;
@@ -519,15 +527,41 @@ const socialInterface = (() => {
     }
     panel.querySelector('h1').textContent = title(conversation);
     const appearance = panel.querySelector('.vox-chat-artwork');
-    refreshRegion(appearance, [conversation.owner, conversation.artwork], () => {
+    refreshRegion(appearance, [conversation.owner, conversation.ownerVote, conversation.profiles, conversation.artwork], () => {
       appearance.replaceChildren();
       const banner = artworkImage(conversation, 'banner');
       if (banner) appearance.append(banner);
+      if (conversation.kind !== 'group') return;
       if (conversation.owner === state.me.id) appearance.append(artworkControls('conversation', conversation));
+      const settling = !conversation.owner;
+      if ((settling || conversation.owner === state.me.id) && (settling || conversation.participants.length > 1)) {
+        const label = settling ? 'Indicar proprietário' : 'Transferir propriedade';
+        appearance.append(action(label, () => {
+          const wrapper = el('label', '', 'Integrante');
+          const select = el('select');
+          select.name = 'successor';
+          for (const profile of conversation.profiles) {
+            if (!settling && profile.id === state.me.id) continue;
+            const option = el('option', '', profile.name + ' (@' + profile.username + ')');
+            option.value = profile.id;
+            select.append(option);
+          }
+          if (conversation.ownerVote) select.value = conversation.ownerVote;
+          wrapper.append(select);
+          modal(label, settling
+            ? 'Todos os integrantes precisam indicar a mesma pessoa.'
+            : 'O integrante selecionado passará a administrar a aparência do grupo.',
+          [wrapper], 'Confirmar', async fields => {
+            const {conversation: updated} = await request(pathFor(id) + '/owner', {user: fields.get('successor')});
+            conversations = conversations.map(item => item.id === id ? updated : item);
+            render();
+          });
+        }));
+      }
     });
     const history = panel.querySelector('.vox-social-history');
     const list = [...messages.values()].sort((a, b) => a.seq - b.seq);
-    const users = contacts();
+    const users = new Map(conversation.profiles?.map(user => [user.id, user]));
     const signature = JSON.stringify([list, before, [...users]]);
     if (history.dataset.signature === signature) return;
     const atEnd = history.scrollHeight - history.scrollTop - history.clientHeight < 80;
@@ -574,9 +608,10 @@ const socialInterface = (() => {
     $('channel-sub').textContent = conversation?.kind === 'group' ? 'Conversa em grupo' : 'Amigos e conversas privadas';
     $('members-toggle').hidden = !conversation;
     $('app').classList.toggle('vox-social-directory-open', !conversation);
+    syncPanelControls();
     $('member-count').textContent = conversation?.participants.length || 0;
     const roster = $('member-list');
-    const users = contacts();
+    const users = new Map(conversation?.profiles?.map(user => [user.id, user]));
     refreshRegion(roster, ['social', conversation?.participants, [...users]], () => {
       roster.replaceChildren(...(conversation?.participants || []).map(id => {
         const user = id === state.me.id ? state.me : users.get(id);
@@ -592,7 +627,9 @@ const socialInterface = (() => {
       const signature = JSON.stringify([filter, relationships, blocks, loaded, queryResults]);
       if (!root.querySelector('.vox-social-directory') || root.dataset.directory !== signature) {
         root.dataset.directory = signature;
+        const hadSearchFocus = document.activeElement === root.querySelector('input[type=search]');
         directory(root);
+        if (hadSearchFocus) root.querySelector('input[type=search]').focus();
       }
     }
     return true;

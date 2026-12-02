@@ -2,6 +2,11 @@
 
 function migrate(db) {
   db.social ??= {relationships: {}, blocks: {}, privacy: {}, conversations: {}};
+  for (const group of Object.values(db.social.conversations)) {
+    if (group.kind === 'group' && !Object.hasOwn(group.members, group.owner)) {
+      group.owner = null;
+    }
+  }
 }
 
 const pair = (a, b) => [a, b].sort().join(':');
@@ -38,7 +43,7 @@ function removeUser(state, uid) {
   }
   delete state.privacy[uid];
   for (const conversation of Object.values(state.conversations)) {
-    delete conversation.members[uid];
+    if (Object.hasOwn(conversation.members, uid)) removeMember(conversation, uid);
     for (const message of conversation.messages) {
       if (message.user === uid) {
         message.user = null;
@@ -48,4 +53,10 @@ function removeUser(state, uid) {
   }
 }
 
-module.exports = {migrate, pair, blockKey, blocked, friends, canSeePresence, visible, removeUser};
+function removeMember(conversation, uid) {
+  delete conversation.members[uid];
+  if (conversation.owner === uid) conversation.owner = null;
+  delete conversation.ownerVotes;
+}
+
+module.exports = {migrate, pair, blockKey, blocked, friends, canSeePresence, visible, removeMember, removeUser};

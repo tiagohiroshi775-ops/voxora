@@ -2,10 +2,10 @@
 
 const {randomUUID} = require('node:crypto');
 const {readImage} = require('./images');
-const {pair, blockKey, blocked, friends, visible} = require('./state');
+const {pair, blockKey, blocked, friends, visible, removeMember} = require('./state');
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
-const resource = /^\/api\/social\/conversations\/([^/]+)(?:\/(messages|read|leave|image))?$/;
+const resource = /^\/api\/social\/conversations\/([^/]+)(?:\/(messages|read|leave|image|owner))?$/;
 
 module.exports = function createSocialApi(deps) {
   const {db, fail, json, body, limit, save, notify, isOnline, findRoom, getImage, authorize, committed} = deps;
@@ -17,7 +17,7 @@ module.exports = function createSocialApi(deps) {
   function userResult(state, viewer, target) {
     return {id: target.id, username: target.username, name: target.name,
       online: deps.canSeePresence(viewer,target.id,state) && isOnline(target.id),
-      avatar: target.avatar && friends(state, viewer, target.id) ? '/api/avatar/' + target.id + '?v=' + target.avatar : null};
+      ...(target.avatar && friends(state, viewer, target.id) && {avatar: '/api/avatar/' + target.id + '?v=' + target.avatar})};
   }
 
   function conversationFor(state, cid, uid) {
@@ -48,8 +48,11 @@ module.exports = function createSocialApi(deps) {
       kind: conversation.kind,
       title: conversation.title,
       artwork: conversation.artwork,
-      owner: conversation.kind === 'group' ? Object.keys(conversation.members)[0] : undefined,
+      owner: conversation.kind === 'group' ? conversation.owner : undefined,
+      ownerVote: conversation.ownerVotes?.[uid],
       participants: Object.keys(conversation.members),
+      profiles: Object.keys(conversation.members).map(user).filter(Boolean)
+        .map(target => userResult(db().social, uid, target)),
       lastRead: cursor,
       unread: conversation.messages.reduce((count, message) =>
         count + Number(message.seq > cursor && message.user !== uid), 0),
@@ -129,7 +132,8 @@ module.exports = function createSocialApi(deps) {
     if (group && (title.length < 2 || title.length > 60)) fail(400, 'Título inválido.');
     const id = randomUUID();
     const conversation = {id, kind: b.kind, title: group ? title : null, directUsers,
-      members: Object.fromEntries(ids.map(participant => [participant, 0])), messages: []};
+      members: Object.fromEntries(ids.map(participant => [participant, 0])), messages: [],
+      ...(group && {owner: uid})};
     state.conversations[id] = conversation;
     return conversation;
   }
@@ -169,7 +173,7 @@ module.exports = function createSocialApi(deps) {
       const conversation = conversationFor(state, id, uid);
       if (conversation.kind !== 'group') fail(404, 'Grupo privado não encontrado.');
       const members = Object.keys(conversation.members);
-      return {target: conversation, owner: members[0], members};
+      return {target: conversation, owner: conversation.owner, members};
     }
     const group = db().groups.find(entry => entry.id === id && entry.members.includes(uid));
     if (!group) fail(404, 'Servidor não encontrado.');
@@ -382,8 +386,39 @@ module.exports = function createSocialApi(deps) {
       notify([uid], 'social-refresh', {});
       return json(res, 200, {lastRead: conversation.members[uid]});
     }
+    if (action === 'owner' && conversation.kind === 'group') {
+      limit('social-owner:' + uid, 10, 60_000);
+      const {user: successor} = await body(req);
+      await committed();
+      authorize(req);
+      conversationFor(state, cid, uid);
+      if (conversation.owner && conversation.owner !== uid) fail(403, 'Apenas o proprietário pode transferir a responsabilidade.');
+      if (typeof successor !== 'string' || !uuid.test(successor) ||
+          !Object.hasOwn(conversation.members, successor) || !user(successor) ||
+          (conversation.owner && successor === uid)) fail(400, 'Selecione um integrante ativo.');
+      if (conversation.owner) {
+        conversation.owner = successor;
+      } else {
+        // Legacy groups have no provenance for their creator. Require every active member's consent.
+        conversation.ownerVotes ??= {};
+        conversation.ownerVotes[uid] = successor;
+        if (Object.keys(conversation.members).every(member => conversation.ownerVotes[member] === successor)) {
+          conversation.owner = successor;
+        }
+      }
+      if (conversation.owner) delete conversation.ownerVotes;
+      await save();
+      notify(Object.keys(conversation.members), 'social-refresh', {});
+      return json(res, 200, {conversation: conversationView(conversation, uid)});
+    }
     if (action === 'leave' && conversation.kind === 'group') {
-      delete conversation.members[uid];
+      await committed();
+      authorize(req);
+      conversationFor(state, cid, uid);
+      if (conversation.owner === uid && Object.keys(conversation.members).length > 1) {
+        fail(409, 'Transfira a propriedade antes de sair.');
+      }
+      removeMember(conversation, uid);
       await save();
       notify([uid, ...Object.keys(conversation.members)], 'social-refresh', {});
       return json(res, 200, {ok: true});

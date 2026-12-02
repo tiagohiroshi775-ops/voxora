@@ -14,7 +14,7 @@ Node.js 20+: `npm install`, `npm test`, `npm start` e http://localhost:3000. Sem
 
 ## Voz
 
-WebRTC, limite de seis participantes por sala, STUN e TURN opcional via TURN_URL, TURN_USERNAME, TURN_CREDENTIAL. Compartilhamento simultâneo por todos os membros. HTTPS necessário fora de localhost. Push-to-Talk funciona com página em foco. Mídia real exige testes em navegadores.
+WebRTC, limite de seis participantes por sala, STUN e TURN opcional via `TURN_URL`, `TURN_USERNAME` e `TURN_CREDENTIAL`. `TURN_URL` aceita URLs `turn:` e `turns:` separadas por vírgula para oferecer mais de um transporte. Compartilhamento simultâneo por todos os membros. HTTPS necessário fora de localhost. Push-to-Talk funciona com página em foco. Mídia real exige testes em navegadores.
 
 
 ## Instalação móvel (PWA)

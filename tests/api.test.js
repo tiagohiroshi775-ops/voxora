@@ -1,5 +1,5 @@
 const {test,before,after}=require('node:test');const assert=require('node:assert/strict');const {spawn}=require('node:child_process');const fs=require('node:fs');const os=require('node:os');const path=require('node:path');const net=require('node:net');let child,dir,base;
-before(async()=>{dir=fs.mkdtempSync(path.join(os.tmpdir(),'voxora-test-'));const probe=net.createServer();await new Promise(r=>probe.listen(0,'127.0.0.1',r));const port=probe.address().port;await new Promise(r=>probe.close(r));base='http://127.0.0.1:'+port;child=spawn(process.execPath,['server.js'],{cwd:path.join(__dirname,'..'),env:{...process.env,DATABASE_URL:'',RENDER:'',PORT:String(port),DATA_DIR:dir,VOXORA_TOTP_KEY:'ab'.repeat(32)},stdio:['ignore','pipe','pipe']});await new Promise((r,j)=>{const timer=setTimeout(()=>j(Error('Servidor não iniciou')),5000);child.stdout.on('data',()=>{clearTimeout(timer);r();});child.on('error',j);});});
+before(async()=>{dir=fs.mkdtempSync(path.join(os.tmpdir(),'voxora-test-'));const probe=net.createServer();await new Promise(r=>probe.listen(0,'127.0.0.1',r));const port=probe.address().port;await new Promise(r=>probe.close(r));base='http://127.0.0.1:'+port;child=spawn(process.execPath,['server.js'],{cwd:path.join(__dirname,'..'),env:{...process.env,DATABASE_URL:'',RENDER:'',TURN_URL:'turn:relay.example.test:3478?transport=udp, turns:relay.example.test:5349?transport=tcp, https://ignored.example.test',TURN_USERNAME:'test-turn',TURN_CREDENTIAL:'test-only',PORT:String(port),DATA_DIR:dir,VOXORA_TOTP_KEY:'ab'.repeat(32)},stdio:['ignore','pipe','pipe']});await new Promise((r,j)=>{const timer=setTimeout(()=>j(Error('Servidor não iniciou')),5000);child.stdout.on('data',()=>{clearTimeout(timer);r();});child.on('error',j);});});
 after(()=>{child?.kill();if(dir)fs.rmSync(dir,{recursive:true,force:true});});
 async function request(route,body,cookie){const r=await fetch(base+'/api/'+route,{method:body===undefined?'GET':'POST',headers:{...(cookie?{Cookie:cookie}:{}),...(body!==undefined?{'Content-Type':'application/json'}:{})},body:body===undefined?undefined:JSON.stringify(body)});return {status:r.status,body:await r.json(),cookie:r.headers.get('set-cookie')?.split(';')[0]};}
 async function events(cookie,client){const abort=new AbortController();const r=await fetch(base+'/api/events?client='+client,{headers:{Cookie:cookie},signal:abort.signal});assert.equal(r.status,200);const reader=r.body.getReader(),decoder=new TextDecoder();let buffer='';return {abort,async next(event){const timer=setTimeout(()=>abort.abort(),4000);try{while(true){const idx=buffer.indexOf('\n\n');if(idx>=0){const block=buffer.slice(0,idx);buffer=buffer.slice(idx+2);if(block.startsWith('event: '+event+'\n'))return JSON.parse(block.split('\ndata: ')[1]);continue;}const x=await reader.read();if(x.done)throw Error('SSE closed');buffer+=decoder.decode(x.value,{stream:true});}}finally{clearTimeout(timer);}}};}
@@ -86,3 +86,19 @@ test('health check exposes no user or database information',async()=>{
 });
 
 
+
+
+test('ICE configuration is authenticated and supports multiple TURN transports',async()=>{
+ const endpoint=base+'/api/ice';
+ assert.equal((await fetch(endpoint)).status,401);
+ const account=await request('register',{username:'ice_config_test',password:'senha1234'});
+ assert.equal(account.status,200);
+ const response=await fetch(endpoint,{headers:{Cookie:account.cookie}});
+ assert.equal(response.status,200);
+ assert.equal(response.headers.get('cache-control'),'no-store');
+ const {iceServers}=await response.json();
+ assert.deepEqual(iceServers.at(-1),{
+  urls:['turn:relay.example.test:3478?transport=udp','turns:relay.example.test:5349?transport=tcp'],
+  username:'test-turn',credential:'test-only',
+ });
+});

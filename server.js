@@ -91,7 +91,13 @@ const server=http.createServer(async(req,res)=>{try{
     const s=session(req);if(!s?.user)fail(401,'Faça login para continuar.');const uid=s.user.id;
     if(p.startsWith('/api/avatar/')&&method==='GET') {const target=db.users.find(u=>u.id===p.slice('/api/avatar/'.length));if(!target?.avatar||!(target.id===uid||db.groups.some(g=>member(g,uid)&&member(g,target.id))))fail(404,'Foto não encontrada.');if(!target.avatarData)fail(404,'Foto não encontrada.');res.writeHead(200,{'Content-Type':'image/jpeg','Cache-Control':'private, no-cache'});return res.end(Buffer.from(target.avatarData,'base64'));}
     if(p==='/api/state'&&method==='GET'){cookie(req,res,s.token);return json(res,200,snapshot(uid));}
-    if(p==='/api/ice'&&method==='GET'){let iceServers=[{urls:'stun:stun.l.google.com:19302'},{urls:'stun:stun1.l.google.com:19302'}];if(process.env.TURN_URL&&process.env.TURN_USERNAME&&process.env.TURN_CREDENTIAL)iceServers.push({urls:process.env.TURN_URL,username:process.env.TURN_USERNAME,credential:process.env.TURN_CREDENTIAL});return json(res,200,{iceServers});}
+    if(p==='/api/ice'&&method==='GET'){
+      const iceServers=[{urls:'stun:stun.l.google.com:19302'},{urls:'stun:stun1.l.google.com:19302'}];
+      const urls=[...new Set((process.env.TURN_URL||'').split(',').map(url=>url.trim()).filter(url=>/^turns?:[^\s/]+$/i.test(url)))];
+      const username=process.env.TURN_USERNAME,credential=process.env.TURN_CREDENTIAL;
+      if(urls.length&&username&&credential)iceServers.push({urls,username,credential});
+      return json(res,200,{iceServers});
+    }
     if(p==='/api/events'&&method==='GET'){
       const cid=clean(url.searchParams.get('client'),80);if(!/^[a-zA-Z0-9-]{10,80}$/.test(cid))fail(400,'Cliente inválido.');const old=online.get(cid);if(old&&old.uid!==uid)fail(409,'Cliente já conectado.');
       if(old){clearInterval(old.ping);online.delete(cid);old.res.end();}

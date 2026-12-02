@@ -5,7 +5,8 @@
   "description": "Grupos, chamadas de voz e compartilhamento de tela",
   "scripts": {
     "start": "node server.js",
-    "test": "node --test"
+    "test": "node --test",
+    "test:load": "node qa/infrastructure-load.cjs"
   },
   "engines": {
     "node": ">=20.9.0"

@@ -1,7 +1,7 @@
 name: Voxora browser smoke test
 on:
   push:
-    branches: [voxora-1.5]
+    branches: [voxora-1.5, voxora-1.6-security]
     paths: ['public/**', 'server.js', 'qa/**', 'package*.json', '.github/workflows/browser-test.yml']
   workflow_dispatch:
     inputs:

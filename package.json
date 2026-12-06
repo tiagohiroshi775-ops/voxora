@@ -8,7 +8,9 @@
     "test": "node --test",
     "test:browser": "node qa/run-isolated.cjs browser",
     "test:desktop": "node qa/run-isolated.cjs desktop",
-    "test:social-browser": "node qa/run-isolated.cjs social"
+    "test:social-browser": "node qa/run-isolated.cjs social",
+    "test:sounds": "node qa/run-isolated.cjs sounds",
+    "test:mobile": "node qa/run-isolated.cjs mobile"
   },
   "engines": {
     "node": ">=20.9.0"

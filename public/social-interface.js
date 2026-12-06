@@ -87,6 +87,10 @@ const socialInterface = (() => {
     }
   }
 
+  function isViewingConversation(id) {
+    return !gid && current === id;
+  }
+
   function open(id) {
     current = id;
     revision++;
@@ -639,5 +643,6 @@ const socialInterface = (() => {
     if (document.visibilityState === 'visible' && current) refreshSoon();
   });
 
-  return {subscribe, render, refreshSoon, attachComposer, attachmentView, upload, artworkImage, serverArtwork};
+  return {subscribe, render, refreshSoon, attachComposer, attachmentView, upload, artworkImage, serverArtwork,
+    isViewingConversation};
 })();

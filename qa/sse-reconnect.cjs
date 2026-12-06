@@ -11,7 +11,7 @@ async function run() {
   const openStreams = [];
   try {
     const {base} = await sandbox.start();
-    browser = await chromium.launch({executablePath:process.env.VOXORA_QA_CHROMIUM || undefined});
+    browser = await chromium.launch({executablePath:process.env.VOXORA_TEST_CHROMIUM || undefined});
     const context = await browser.newContext();
     const created = await context.request.post(base + '/api/register', {
       data:{username:'sse_reconnect_qa', password:'local-test-password'},

@@ -1,0 +1,56 @@
+.vox-social-directory,.vox-social-chat{max-width:980px;margin-inline:auto}
+.vox-social-directory>h1,.vox-social-chat h1{font-size:clamp(1.4rem,3vw,2rem);letter-spacing:-.035em}
+.vox-social-directory>h1{margin-bottom:1rem}
+.vox-social-nav{display:grid;gap:4px}
+.vox-social-nav [aria-current=page]{background:var(--panel);color:var(--lime)}
+.vox-social-nav .channel{justify-content:space-between;min-height:38px;overflow-wrap:anywhere}
+.vox-social-nav .check-label{margin:6px;color:var(--muted);font-size:.85rem}
+.vox-social-nav .channel-section{gap:6px}
+.vox-social-new{font-size:.75rem}
+.vox-social-unread,#home[data-unread]:not([data-unread=""])::after{background:var(--lime);color:var(--rail);font-weight:750;border-radius:999px;padding:2px 6px;font-size:.72rem}
+#home{position:relative}
+#home[data-unread]:not([data-unread=""])::after{content:attr(data-unread);position:absolute;inset:auto -3px -2px auto}
+.vox-social-search{display:flex;gap:8px;margin-bottom:16px}
+.vox-social-search input{flex:1;min-width:0;background:var(--side);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:10px}
+.vox-social-person{display:flex;align-items:center;gap:8px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding:10px 0}
+.vox-social-person-info{flex:1 1 9rem;min-width:0;overflow-wrap:anywhere}
+.vox-social-person-info small{display:block;color:var(--muted);margin-top:3px}
+.vox-social-chat{height:100%;min-height:0;display:flex;flex-direction:column}
+.vox-social-chat-head{display:flex;align-items:center;justify-content:space-between;gap:8px;border-bottom:1px solid var(--line);padding-bottom:10px}
+.vox-social-chat-head h1{overflow-wrap:anywhere}
+.vox-social-chat .composer,.chat .composer{gap:6px}
+.vox-social-chat .composer input,.chat .composer input{min-width:0}
+.vox-social-history{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:8px 0}
+.vox-social-history .message{overflow-wrap:anywhere}
+.vox-image-thumb{display:block;max-width:100%;background:transparent;padding:0;margin-top:6px}
+.vox-image-thumb img{display:block;max-width:min(100%,420px);max-height:280px;object-fit:contain;border-radius:8px}
+.vox-image-dialog{width:min(92vw,960px);max-height:90dvh;overflow:auto;text-align:center}
+.vox-image-dialog img{display:block;max-width:100%;max-height:65dvh;object-fit:contain;margin:0 auto 12px}
+.vox-image-dialog .secondary,.vox-image-dialog .primary{display:inline-block;margin:4px;text-decoration:none}
+@media(min-width:1101px){.app.vox-social-directory-open{grid-template-columns:74px 248px minmax(0,1fr)}}
+.app.vox-social-directory-open #members{display:none}
+@media(max-width:680px){.vox-social-chat-head{flex-wrap:wrap}.vox-social-person .secondary,.vox-social-chat .composer button,.chat .composer button{padding-inline:8px}}
+@media(prefers-reduced-motion:reduce){.vox-social-nav *,.vox-social-chat *,.vox-social-directory *,.vox-image-dialog *{animation:none!important;transition:none!important}}
+.vox-artwork-icon{width:28px;height:28px;object-fit:cover;border-radius:8px}
+.group-button .vox-artwork-icon{width:100%;height:100%;border-radius:inherit}
+.vox-server-live{position:relative}
+.vox-server-live::after{content:"";position:absolute;bottom:0;right:0;width:8px;height:8px;border:2px solid var(--rail);border-radius:50%;background:var(--lime)}
+.vox-artwork-banner{width:100%;max-height:132px;display:block;aspect-ratio:3/1;object-fit:cover;border-radius:8px}
+.vox-artwork-tools{display:flex;flex-wrap:wrap;gap:4px;padding:5px}
+.vox-artwork-tools .secondary{font-size:.75rem;padding:4px 6px}
+.vox-image-dialog canvas{display:block;max-width:100%;max-height:45dvh;object-fit:contain;margin:8px auto;border-radius:8px}
+.vox-crop-controls{display:flex;justify-content:center;gap:8px;flex-wrap:wrap}
+.vox-crop-controls label{display:grid;gap:4px}
+
+.vox-chat-artwork{max-height:32%;overflow:auto}
+.vox-chat-artwork>.secondary{margin:4px}
+.vox-social-directory :focus-visible,.vox-social-chat :focus-visible,.vox-image-dialog :focus-visible,.vox-social-nav :focus-visible{
+  outline:2px solid var(--lime);outline-offset:2px
+}
+@media(max-width:680px){
+  .vox-social-nav .channel,.vox-social-person button,.vox-social-search button,.vox-social-chat .composer button{min-height:44px}
+  .vox-social-chat .composer input{font-size:16px}
+}
+
+#invite,#top-invite,#room-invite{display:inline-flex;align-items:center;justify-content:center;gap:6px}
+#invite svg,#top-invite svg,#room-invite svg{width:15px;height:15px;flex:none}

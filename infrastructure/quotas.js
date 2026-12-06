@@ -59,12 +59,14 @@ module.exports = function createQuotas(fail) {
     groups.clear();
     for (const user of db.users) change(user.id, null, avatar(user));
     for (const group of db.groups) {
+      for (const image of Object.values(group.artwork || {})) change(image.uploader, group.id, image.size);
       for (const channel of group.channels) {
         for (const message of channel.messages) change(message.user, group.id, message.attachment?.size);
       }
     }
     for (const conversation of Object.values(db.social.conversations)) {
       const group = conversation.kind === 'group' ? conversation.id : null;
+      for (const image of Object.values(conversation.artwork || {})) change(image.uploader, group, image.size);
       for (const message of conversation.messages) change(message.user, group, message.attachment?.size);
     }
   }

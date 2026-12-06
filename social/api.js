@@ -2,17 +2,18 @@
 
 const {randomUUID} = require('node:crypto');
 const {readImage} = require('./images');
-const {pair, blockKey, blocked, friends, visible} = require('./state');
+const {pair, blockKey, blocked, friends, visible, artworkView, removeMember} = require('./state');
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
-const resource = /^\/api\/social\/conversations\/([^/]+)(?:\/(messages|read|leave|image))?$/;
+const resource = /^\/api\/social\/conversations\/([^/]+)(?:\/(messages|read|leave|image|owner))?$/;
 
 module.exports = function createSocialApi(deps) {
   const {db, user, fail, json, body, limit, save, notify, isOnline, findRoom, getImage, authorize, committed, quotas, page} = deps;
 
   function userResult(state, viewer, target) {
     return {id: target.id, username: target.username, name: target.name,
-      online: deps.canSeePresence(viewer,target.id,state) && isOnline(target.id)};
+      online: deps.canSeePresence(viewer,target.id,state) && isOnline(target.id),
+      ...(target.avatar && friends(state, viewer, target.id) && {avatar: '/api/avatar/' + target.id + '?v=' + target.avatar})};
   }
 
   function conversationFor(state, cid, uid) {
@@ -42,7 +43,12 @@ module.exports = function createSocialApi(deps) {
       id: conversation.id,
       kind: conversation.kind,
       title: conversation.title,
+      artwork: artworkView(conversation.artwork),
+      owner: conversation.kind === 'group' ? conversation.owner : undefined,
+      ownerVote: conversation.ownerVotes?.[uid],
       participants: Object.keys(conversation.members),
+      profiles: Object.keys(conversation.members).map(user).filter(Boolean)
+        .map(target => userResult(db().social, uid, target)),
       lastRead: cursor,
       unread: conversation.messages.reduce((count, message) =>
         count + Number(message.seq > cursor && message.user !== uid), 0),
@@ -122,7 +128,8 @@ module.exports = function createSocialApi(deps) {
     if (group && (title.length < 2 || title.length > 60)) fail(400, 'Título inválido.');
     const id = randomUUID();
     const conversation = {id, kind: b.kind, title: group ? title : null, directUsers,
-      members: Object.fromEntries(ids.map(participant => [participant, 0])), messages: []};
+      members: Object.fromEntries(ids.map(participant => [participant, 0])), messages: [],
+      ...(group && {owner: uid})};
     state.conversations[id] = conversation;
     return conversation;
   }
@@ -158,6 +165,49 @@ module.exports = function createSocialApi(deps) {
     res.writeHead(200, {'Content-Type': image.mime, 'Content-Length': image.bytes.length,
       'Content-Disposition': 'inline', 'Cache-Control': 'private, no-store'});
     res.end(image.bytes);
+  }
+
+  function artworkTarget(state, type, id, uid) {
+    if (type === 'conversation') {
+      const conversation = conversationFor(state, id, uid);
+      if (conversation.kind !== 'group') fail(404, 'Grupo privado não encontrado.');
+      const members = Object.keys(conversation.members);
+      return {target: conversation, owner: conversation.owner, members};
+    }
+    const group = db().groups.find(entry => entry.id === id && entry.members.includes(uid));
+    if (!group) fail(404, 'Servidor não encontrado.');
+    return {target: group, owner: group.owner, members: group.members};
+  }
+
+  async function updateArtwork(req, res, url, state, uid, type, id, slot) {
+    const check = () => {
+      const access = artworkTarget(state, type, id, uid);
+      if (access.owner !== uid) fail(403, 'Apenas o proprietário pode alterar a imagem.');
+      return access;
+    };
+    check();
+    const remove = url.searchParams.get('remove') === '1';
+    limit('social-artwork:' + uid, 8, 60_000);
+    if (remove) await body(req);
+    const image = remove ? null : await readImage(req, fail);
+    await committed();
+    authorize(req);
+    const {target, members} = check();
+    const old = target.artwork?.[slot];
+    const artwork = {...target.artwork};
+    const file = image && attachment(id, image);
+    if (file) {
+      quotas.reserve(uid, id, file.ref.size, old && {user:old.uploader, attachment:old});
+      artwork[slot] = {...file.ref, uploader:uid};
+    } else if (old) {
+      quotas.change(old.uploader, id, -old.size);
+      delete artwork[slot];
+    }
+    target.artwork = artwork;
+    await save({image:file?.blob, deleteImages:old ? [old.id] : []});
+    notify(members, 'social-refresh', {});
+    if (type === 'server') deps.refreshLegacy();
+    return json(res, 200, {artwork:artworkView(artwork)});
   }
 
   async function route(req, res, url, session) {
@@ -240,6 +290,11 @@ module.exports = function createSocialApi(deps) {
       return json(res, 200, {notifications: notifications.slice(0, 50)});
     }
 
+    const artworkRoute = path.match(/^\/api\/social\/artwork\/(server|conversation)\/([^/]+)\/(icon|banner)$/);
+    if (method === 'POST' && artworkRoute && uuid.test(artworkRoute[2])) {
+      return updateArtwork(req, res, url, state, uid, ...artworkRoute.slice(1));
+    }
+
     const imageId = path.match(/^\/api\/social\/images\/([^/]+)$/)?.[1];
     if (method === 'GET' && imageId && uuid.test(imageId)) {
       // The scope comes from the persisted blob, never from caller-supplied input.
@@ -249,7 +304,10 @@ module.exports = function createSocialApi(deps) {
       if (!scope) fail(404, 'Imagem não encontrada.');
       const checkScope = () => {
         if (Object.hasOwn(state.conversations, scope)) conversationFor(state, scope, uid);
-        else {
+        else if (db().groups.some(group => group.id === scope)) {
+          const {target} = artworkTarget(state, 'server', scope, uid);
+          if (!Object.values(target.artwork || {}).some(image => image.id === imageId)) fail(404, 'Imagem não encontrada.');
+        } else {
           const group = db().groups.find(entry => entry.channels.some(channel => channel.id === scope));
           if (!group) fail(404, 'Imagem não encontrada.');
           try { findRoom(group.id, scope, uid); }
@@ -342,8 +400,39 @@ module.exports = function createSocialApi(deps) {
       notify([uid], 'social-refresh', {});
       return json(res, 200, {lastRead: conversation.members[uid]});
     }
+    if (action === 'owner' && conversation.kind === 'group') {
+      limit('social-owner:' + uid, 10, 60_000);
+      const {user: successor} = await body(req);
+      await committed();
+      authorize(req);
+      conversationFor(state, cid, uid);
+      if (conversation.owner && conversation.owner !== uid) fail(403, 'Apenas o proprietário pode transferir a responsabilidade.');
+      if (typeof successor !== 'string' || !uuid.test(successor) ||
+          !Object.hasOwn(conversation.members, successor) || !user(successor) ||
+          (conversation.owner && successor === uid)) fail(400, 'Selecione um integrante ativo.');
+      if (conversation.owner) {
+        conversation.owner = successor;
+      } else {
+        // Legacy groups have no provenance for their creator. Require every active member's consent.
+        conversation.ownerVotes ??= {};
+        conversation.ownerVotes[uid] = successor;
+        if (Object.keys(conversation.members).every(member => conversation.ownerVotes[member] === successor)) {
+          conversation.owner = successor;
+        }
+      }
+      if (conversation.owner) delete conversation.ownerVotes;
+      await save();
+      notify(Object.keys(conversation.members), 'social-refresh', {});
+      return json(res, 200, {conversation: conversationView(conversation, uid)});
+    }
     if (action === 'leave' && conversation.kind === 'group') {
-      delete conversation.members[uid];
+      await committed();
+      authorize(req);
+      conversationFor(state, cid, uid);
+      if (conversation.owner === uid && Object.keys(conversation.members).length > 1) {
+        fail(409, 'Transfira a propriedade antes de sair.');
+      }
+      removeMember(conversation, uid);
       await save();
       notify([uid, ...Object.keys(conversation.members)], 'social-refresh', {});
       return json(res, 200, {ok: true});

@@ -1,47 +1,54 @@
 name: Voxora Windows installer
 on:
   push:
-    branches: [voxora-1.5]
-    paths: ['desktop/**', 'public/**', 'qa/**', 'server.js', '.github/workflows/windows.yml']
+    branches: [voxora-1.5, voxora-1.6-interface]
+    paths: ['social/**', 'desktop/**', 'public/**', 'qa/**', 'server.js', 'package*.json', '.github/workflows/windows.yml']
   workflow_dispatch:
+    inputs:
+      port:
+        description: Loopback port (0 allocates a free port)
+        default: '0'
+        type: string
 permissions:
   contents: read
 jobs:
   build:
     runs-on: windows-latest
-    defaults:
-      run:
-        working-directory: desktop
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: npm install
+      - run: npm ci --ignore-scripts
+      - run: npm ci --ignore-scripts
+        working-directory: desktop
+      - run: npx --no-install install-electron
+        working-directory: desktop
       - name: Test shared web frontend in Electron on Windows
-        shell: pwsh
-        working-directory: .
         env:
-          PORT: '3000'
-          VOXORA_TOTP_KEY: 'abababababababababababababababababababababababababababababababab'
-        run: |
-          npm install --ignore-scripts
-          $env:DATA_DIR = Join-Path $env:RUNNER_TEMP 'voxora-desktop-test'
-          $server = Start-Process node -ArgumentList 'server.js' -PassThru -NoNewWindow
-          try {
-            $ready = $false
-            for ($i = 0; $i -lt 30; $i++) {
-              try { Invoke-WebRequest -Uri 'http://127.0.0.1:3000/healthz' -UseBasicParsing | Out-Null; $ready = $true; break } catch { Start-Sleep -Seconds 1 }
-            }
-            if (-not $ready) { throw 'Test server did not start' }
-            & .\desktop\node_modules\.bin\electron.cmd .\qa\desktop-parity.cjs
-            if ($LASTEXITCODE -ne 0) { throw "Electron parity test failed: $LASTEXITCODE" }
-          } finally { Stop-Process -Id $server.Id -ErrorAction SilentlyContinue }
+          VOXORA_TEST_PORT: ${{ inputs.port || '0' }}
+        run: npm run test:desktop
       - run: npm run dist
+        working-directory: desktop
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: Verify NSIS installer
+        shell: pwsh
+        run: |
+          $version = (Get-Content desktop/package.json -Raw | ConvertFrom-Json).version
+          $installer = Get-Item "desktop/dist/Voxora-Setup-${version}.exe" -ErrorAction Stop
+          $stream = $installer.OpenRead()
+          try {
+            if ($stream.ReadByte() -ne 77 -or $stream.ReadByte() -ne 90) {
+              throw 'Installer is missing the Windows executable header'
+            }
+          } finally { $stream.Dispose() }
+          Get-FileHash -Algorithm SHA256 $installer.FullName
       - uses: actions/upload-artifact@v4
         with:
-          name: Voxora-Windows-1.5
-          path: desktop/dist/*.exe
+          name: Voxora-Windows-installer
+          path: desktop/dist/Voxora-Setup-*.exe
           if-no-files-found: error

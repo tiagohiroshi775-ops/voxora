@@ -1,7 +1,7 @@
 name: Voxora security checks
 on:
   push:
-    branches: [voxora-1.5]
+    branches: [voxora-1.5, voxora-1.6-social, voxora-1.6-interface]
   workflow_dispatch:
 permissions:
   contents: read
@@ -10,12 +10,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: npm install --ignore-scripts
+      - run: npm ci --ignore-scripts
       - run: npm test
-      - run: npm audit --audit-level=high
+      - run: npm audit
   desktop-audit:
     runs-on: windows-latest
     defaults:
@@ -23,11 +25,13 @@ jobs:
         working-directory: desktop
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: npm install --ignore-scripts
-      - run: npm audit --audit-level=high
+      - run: npm ci --ignore-scripts
+      - run: npm audit
       - run: node --check main.cjs
       - run: node --check runtime.cjs
       - run: node --check ../qa/desktop-parity.cjs
@@ -45,14 +49,12 @@ jobs:
           POSTGRES_PASSWORD: isolated-test-only
           POSTGRES_DB: voxora_test
         ports:
-          - 5432:5432
+          - 5432
         options: >-
           --health-cmd "pg_isready -U voxora_test -d voxora_test"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
-    env:
-      BACKUP_TEST_DATABASE_URL: postgresql://voxora_test:isolated-test-only@127.0.0.1:5432/voxora_test
     steps:
       - uses: actions/checkout@v4
         with:
@@ -60,5 +62,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: npm install --ignore-scripts
+      - run: npm ci --ignore-scripts
       - run: node qa/backup-roundtrip.cjs
+        env:
+          BACKUP_TEST_DATABASE_URL: postgresql://voxora_test:isolated-test-only@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/voxora_test
+      - name: Social API on isolated PostgreSQL
+        env:
+          VOXORA_SOCIAL_TEST_DATABASE_URL: postgresql://voxora_test:isolated-test-only@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/voxora_test
+        run: node --test tests/social.test.js

@@ -1,0 +1,22 @@
+name: Voxora 1.6 sounds and mobile review
+on:
+  push:
+    branches: [codex/voxora-1.6-sounds-mobile]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:sounds
+      - run: npm run test:mobile
+      - run: npm run test:social-browser

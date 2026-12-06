@@ -198,6 +198,12 @@ for (const mode of modes) {
     const group = (await expect(social('conversations',a,
       {kind:'group', title:'Trio', participants:[b.id,c.id]}))).conversation;
     const groupPath = 'conversations/' + group.id;
+    assert.equal(group.owner, a.id);
+    await expect(social(groupPath + '/leave',a,{}),409);
+    await expect(social(groupPath + '/owner',d,{user:b.id}),404);
+    await expect(social(groupPath + '/owner',b,{user:c.id}),403);
+    await expect(social(groupPath + '/owner',a,{user:d.id}),400);
+    assert.equal((await expect(social(groupPath + '/owner',a,{user:b.id}))).conversation.owner,b.id);
     await expect(social(groupPath + '/messages',c,{text:'Olá grupo'}));
     await expect(social(groupPath + '/leave',c,{}));
     await expect(social(groupPath + '/messages',c),404);
@@ -216,6 +222,17 @@ for (const mode of modes) {
     const png = await sample.clone().png().toBuffer();
     const upload = (route, actor, mime, bytes) =>
       request('social/' + route,actor,{mime,bytes});
+    const groupIcon = 'artwork/conversation/' + group.id + '/icon';
+    await expect(upload(groupIcon,a,'image/png',png),403);
+    await expect(upload(groupIcon,c,'image/png',png),404);
+    const icon = (await expect(upload(groupIcon,b,'image/png',png))).artwork.icon;
+    assert.equal((await request('social/images/' + icon.id,a)).status,200);
+    await expect(request('social/images/' + icon.id,c),404);
+    const replacement = (await expect(upload(groupIcon,b,'image/png',png))).artwork.icon;
+    assert.notEqual(replacement.id,icon.id);
+    await expect(request('social/images/' + icon.id,a),404);
+    await expect(social(groupIcon + '?remove=1',b,{}));
+    await expect(request('social/images/' + replacement.id,a),404);
     const imagePath = path + '/image';
     await expect(upload(imagePath,d,'image/png',png),404);
     await expect(upload(imagePath,b,'image/svg+xml',Buffer.from('<svg/>')),415);
@@ -284,6 +301,7 @@ for (const mode of modes) {
     const restored = await expect(social(path + '/messages?limit=100',a));
     assert.equal(restored.messages.length,34);
     assert.equal((await expect(social(path,b))).conversation.lastRead,2);
+    assert.equal((await expect(social(groupPath,b))).conversation.owner,b.id);
     assert.equal((await expect(social('notifications',a))).notifications.length,5);
     assert.equal((await expect(social('presence',b))).visibility,'hidden');
     for (const attachment of attachments) {

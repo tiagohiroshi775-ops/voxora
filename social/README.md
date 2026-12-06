@@ -108,3 +108,26 @@ PostgreSQL, use um banco descartável em loopback:
 VOXORA_SOCIAL_TEST_DATABASE_URL=postgresql://usuario:senha@127.0.0.1:5432/voxora_test \
   node --test tests/social.test.js
 ```
+
+## Aparência de servidores e grupos privados
+
+`POST /artwork/:type/:id/:slot` recebe bytes da imagem no mesmo formato de
+`/channel-image`. Use `type=server` ou `type=conversation` (somente grupos
+privados) e `slot=icon` ou `slot=banner`. Para remover, use `?remove=1` com
+corpo JSON `{}`. A resposta é `{artwork}`, com referências no mesmo formato
+dos anexos. O estado do servidor e a representação da conversa incluem
+`artwork` quando personalizada.
+
+A escrita exige o proprietário persistente do servidor ou do grupo privado.
+O criador de um novo grupo privado é seu proprietário. Para transferir,
+envie `POST /conversations/:id/owner` com `{user}`. Somente o proprietário
+pode transferir para outro integrante ativo e precisa fazê-lo antes de sair
+de um grupo com outros integrantes. Se a conta do proprietário for excluída,
+ou se o grupo for anterior ao registro de propriedade, todos os integrantes
+ativos devem indicar a mesma pessoa nessa rota. A entrada ou saída de um
+integrante invalida as indicações pendentes. As imagens usam o download
+autenticado existente e só ficam disponíveis a membros com acesso atual.
+Troca e remoção descartam a referência anterior e seus bytes na mesma
+operação de persistência. A arte ocupa a quota do servidor ou grupo e a de
+quem a enviou. A troca libera o tamanho da arte anterior. A quota do
+grupo continua contando o arquivo após a transferência da propriedade.

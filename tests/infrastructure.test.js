@@ -47,8 +47,9 @@ for (const database of ['', process.env.VOXORA_INFRA_TEST_DATABASE_URL].filter(x
     const png = await sharp({create:{width:2,height:2,channels:3,background:'#008080'}}).png().toBuffer();
     const bytes = (await sharp(png).rotate().png().toBuffer()).length;
     const config = {VOXORA_ADMIN_USER_IDS:admin.id, VOXORA_USER_IMAGE_BYTES:String(bytes),
-      VOXORA_GROUP_IMAGE_BYTES:String(bytes), TURN_URL:'turn:qa.invalid:3478',
-      TURN_SHARED_SECRET:'temporary-test-turn-secret'};
+      VOXORA_GROUP_IMAGE_BYTES:String(bytes),
+      TURN_URL:'turn:qa.invalid:3478?transport=udp,turns:qa.invalid:5349?transport=tcp',
+      TURN_SHARED_SECRET:'temporary-test-turn-secret', TURN_USERNAME:'unused', TURN_CREDENTIAL:'unused'};
     let server = await ctx.start(config);
     const request = (path, token, options = {}) => fetch(server.base + path, {...options,
       headers:{...(token && {Cookie:'voxora=' + token}), ...options.headers}});
@@ -77,7 +78,7 @@ for (const database of ['', process.env.VOXORA_INFRA_TEST_DATABASE_URL].filter(x
     await status(request('/api/ice'), 401);
     const {iceServers} = await (await request('/api/ice', token)).json();
     const turn = iceServers.at(-1);
-    assert.equal(turn.urls, config.TURN_URL);
+    assert.deepEqual(turn.urls, config.TURN_URL.split(','));
     assert.equal(turn.credential, createHmac('sha1', config.TURN_SHARED_SECRET).update(turn.username).digest('base64'));
     assert.ok(Number(turn.username) - Date.now() / 1000 > 3500);
     for (let i = 0; i < 29; i++) await status(request('/api/ice', token), 200);
@@ -127,6 +128,7 @@ for (const database of ['', process.env.VOXORA_INFRA_TEST_DATABASE_URL].filter(x
       method:'POST', headers:{'Content-Type':'image/png'}, body:png,
     });
     const directImage = messages.replace(/messages$/, 'image');
+    const artwork = '/api/social/artwork/server/' + group;
     const results = await Promise.all([upload(route, tokens[0]), upload(route, tokens[1])]);
     const accepted = results.find(response => response.status === 200);
     const owner = tokens[results.indexOf(accepted)];
@@ -138,8 +140,27 @@ for (const database of ['', process.env.VOXORA_INFRA_TEST_DATABASE_URL].filter(x
     server = await ctx.start(config);
     await status(upload(route, other), 413);
     await status(upload(directImage, owner), 413);
+    await status(upload(artwork + '/icon', token), 413);
     await status(post('delete-channel', token, {group, channel:text}), 200);
     await status(request(file.url, token), 404);
+    const iconResponse = await upload(artwork + '/icon', token);
+    assert.equal(iconResponse.status, 200);
+    const icon = (await iconResponse.json()).artwork.icon;
+    assert.equal(Object.hasOwn(icon, 'uploader'), false);
+    await status(request(icon.url, tokens[1]), 200);
+    await status(upload(artwork + '/banner', token), 413);
+    await status(upload(directImage, token), 413);
+    await server.stop();
+    server = await ctx.start(config);
+    await status(upload(artwork + '/banner', token), 413);
+    const replacementResponse = await upload(artwork + '/icon', token);
+    assert.equal(replacementResponse.status, 200);
+    const replacement = (await replacementResponse.json()).artwork.icon;
+    assert.notEqual(replacement.id, icon.id);
+    await status(request(icon.url, token), 404);
+    assert.equal((await (await request('/api/state', token)).json()).groups[0].artwork.icon.id, replacement.id);
+    await status(post(artwork.slice(5) + '/icon?remove=1', token, {}), 200);
+    await status(request(replacement.url, token), 404);
     await status(upload(directImage, owner), 200);
     await status(post('logout', token, {}), 200);
     await status(request('/api/admin/metrics', token), 401);

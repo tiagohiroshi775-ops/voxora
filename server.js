@@ -241,7 +241,14 @@ const server=http.createServer({headersTimeout:10_000, requestTimeout:20_000,
       authorize(req);
       return await socialApi(req,res,url,s);
     }
-    if(p.startsWith('/api/avatar/')&&method==='GET') {const target=usersById.get(p.slice('/api/avatar/'.length));if(!target?.avatar||!(target.id===uid||db.groups.some(g=>member(g,uid)&&member(g,target.id))))fail(404,'Foto não encontrada.');if(!target.avatarData)fail(404,'Foto não encontrada.');res.writeHead(200,{'Content-Type':'image/jpeg','Cache-Control':'private, no-cache'});return res.end(Buffer.from(target.avatarData,'base64'));}
+    if(p.startsWith('/api/avatar/')&&method==='GET'){
+      const target = usersById.get(p.slice('/api/avatar/'.length));
+      const visible = target && (target.id === uid || socialState.friends(db.social, uid, target.id) ||
+        db.groups.some(group => member(group, uid) && member(group, target.id)));
+      if (!visible || !target.avatar || !target.avatarData) fail(404, 'Foto não encontrada.');
+      res.writeHead(200, {'Content-Type':'image/jpeg', 'Cache-Control':'private, no-cache'});
+      return res.end(Buffer.from(target.avatarData, 'base64'));
+    }
     if(p==='/api/state'&&method==='GET'){cookie(req,res,s.token);return json(res,200,snapshot(uid));}
     if(p==='/api/ice'&&method==='GET'){
       limit('ice:'+uid, 30, 60_000);
@@ -270,6 +277,11 @@ const server=http.createServer({headersTimeout:10_000, requestTimeout:20_000,
         for(const g of db.groups){g.members=g.members.filter(m=>m!==uid);if(g.owner===uid)g.owner=g.members[0]||null;for(const c of g.channels){c.allowed=c.allowed.filter(m=>m!==uid);if(c.owner===uid)c.owner=g.owner;if(c.type==='text')for(const m of c.messages)if(m.user===uid){m.user=null;m.name='Conta excluída';}}}
         for(const k of Object.keys(db.sessions))if(db.sessions[k].user===uid)delete db.sessions[k];
         socialState.removeUser(db.social,uid);
+        for (const target of [...db.groups, ...Object.values(db.social.conversations)]) {
+          for (const image of Object.values(target.artwork || {})) {
+            if (image.uploader === uid) delete image.uploader;
+          }
+        }
         quotas.forgetUser(uid);db.users=db.users.filter(u=>u.id!==uid);usersById.delete(uid);fs.rmSync(path.join(DATA,uid+'.jpg'),{force:true});await save({anonymize:uid});broadcast();
         notifySocial(db.users.map(user=>user.id),'social-refresh',{});
         res.setHeader('Set-Cookie','voxora=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0');return json(res,200,{ok:true});
@@ -289,7 +301,19 @@ const server=http.createServer({headersTimeout:10_000, requestTimeout:20_000,
     }
     broadcast();return json(res,200,{ok:true,...result,state:snapshot(uid)});
   }
-  if(method!=='GET'&&method!=='HEAD')fail(405,'Método inválido.');const files={'/':'index.html','/index.html':'index.html','/style.css':'style.css','/app.js':'app.js','/logo.svg':'logo.svg','/pitch-worklet.js':'pitch-worklet.js','/manifest.webmanifest':'manifest.webmanifest','/sw.js':'sw.js','/icon-192.png':'icon-192.png','/icon-512.png':'icon-512.png'};const name=files[p];if(!name)fail(404,'Página não encontrada.');const mime={html:'text/html; charset=utf-8',css:'text/css; charset=utf-8',js:'application/javascript; charset=utf-8',svg:'image/svg+xml',png:'image/png',webmanifest:'application/manifest+json'};res.writeHead(200,{'Content-Type':mime[name.split('.').pop()],'Cache-Control':'no-cache'});res.end(method==='HEAD'?undefined:await fs.promises.readFile(path.join(ROOT,name)));
+  if(method!=='GET'&&method!=='HEAD')fail(405,'Método inválido.');const files={'/':'index.html','/index.html':'index.html','/style.css':'style.css','/app.js':'app.js','/social-interface.js':'social-interface.js','/social-interface.css':'social-interface.css','/logo.svg':'logo.svg','/pitch-worklet.js':'pitch-worklet.js','/manifest.webmanifest':'manifest.webmanifest','/sw.js':'sw.js','/icon-192.png':'icon-192.png','/icon-512.png':'icon-512.png'};const name=files[p];if(!name)fail(404,'Página não encontrada.');const mime={html:'text/html; charset=utf-8',css:'text/css; charset=utf-8',js:'application/javascript; charset=utf-8',svg:'image/svg+xml',png:'image/png',webmanifest:'application/manifest+json'};res.writeHead(200,{'Content-Type':mime[name.split('.').pop()],'Cache-Control':'no-cache'});res.end(method==='HEAD'?undefined:await fs.promises.readFile(path.join(ROOT,name)));
 }catch(e){if(!res.headersSent&&!res.destroyed){if(e.retryAfter)res.setHeader('Retry-After',e.retryAfter);json(res,e.status||500,{error:e.status?e.message:'Erro interno do servidor.'});}else if(!res.writableEnded)res.end();if(!e.status)console.error(JSON.stringify({event:'request_failure',status:500,time:new Date().toISOString()}));}});
 server.maxConnections=768;
-initStorage().then(()=>server.listen(Number(process.env.PORT)||3000,process.env.VOXORA_BIND_HOST||'0.0.0.0',()=>console.log('Voxora disponível na porta '+(process.env.PORT||3000)))).catch(e=>{console.error(e.message==='Já existe um processo ativo para este banco Voxora.'?e.message:'Falha ao inicializar armazenamento.');process.exit(1);});
+server.once('error', () => {
+  console.error('Falha ao iniciar servidor.');
+  process.exit(1);
+});
+initStorage().then(() => {
+  const port = Number(process.env.PORT || 3000);
+  const host = process.env.VOXORA_BIND_HOST || '0.0.0.0';
+  server.listen(port, host, () => console.log('Voxora disponível na porta ' + server.address().port));
+}).catch(error => {
+  console.error(error.message === 'Já existe um processo ativo para este banco Voxora.'
+    ? error.message : 'Falha ao inicializar Voxora.');
+  process.exit(1);
+});

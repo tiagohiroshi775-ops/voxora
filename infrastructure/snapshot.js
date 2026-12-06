@@ -1,5 +1,7 @@
 'use strict';
 
+const {artworkView} = require('../social/state');
+
 function prepare(users, online, live, userView) {
   const connected = new Set();
   const rooms = new Map();
@@ -18,7 +20,7 @@ function render(db, uid, {users, connected, rooms}, {ownView, userView, accessib
   return {
     me: ownView(users.get(uid)),
     groups: db.groups.filter(group => group.members.includes(uid)).map(group => ({
-      id: group.id, name: group.name, owner: group.owner, code: group.code,
+      id: group.id, name: group.name, owner: group.owner, code: group.code, artwork: artworkView(group.artwork),
       members: group.members.map(id => ({...userView(users.get(id)),
         online: connected.has(id) && canSeePresence(uid, id, db.social, true)})),
       channels: group.channels.filter(channel => accessible(channel, uid, group)).map(channel => ({

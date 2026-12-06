@@ -112,7 +112,16 @@ function connect(){
  socialInterface.subscribe(source);
  source.addEventListener('ready',()=>{if(es!==source)return;ready=true;$('connection-dot').classList.add('connected');$('connection-dot').title='Conectado';if(reconnecting)resumeCall();});
  source.addEventListener('state',e=>{if(es===source){const next=JSON.parse(e.data);updateCallSoundRoster(next);updateIncoming(next);setState(next);}});
- source.addEventListener('message-notice',()=>{if(es===source&&ready)notifySound('message');});
+ source.addEventListener('message-notice',e=>{
+  if(es!==source||!ready)return;
+  const {id,group,channel}=JSON.parse(e.data);
+  notifyMessage(id,gid===group&&cid===channel);
+ });
+ source.addEventListener('social-notification',e=>{
+  if(es!==source||!ready)return;
+  const {id,conversation}=JSON.parse(e.data);
+  notifyMessage(id,socialInterface.isViewingConversation(conversation));
+ });
  source.addEventListener('call-invite',e=>{if(es===source&&ready)showIncoming(JSON.parse(e.data));});
  source.addEventListener('signal',e=>{if(es===source&&ready)receive(JSON.parse(e.data));});
  source.onerror=()=>{if(es!==source)return;connectionLost();};
@@ -263,18 +272,89 @@ function iconSvg(name){const svg=document.createElementNS('http://www.w3.org/200
 function setIcon(node,name){if(!node)return;const old=node.querySelector(':scope > svg');if(old?.dataset.icon===name)return;const svg=iconSvg(name);svg.dataset.icon=name;for(const child of [...node.childNodes])if(child.nodeType===3||child===old)child.remove();node.prepend(svg);}
 function updateCallIcons(){for(const [id,name] of [['mute',muted?'micOff':'mic'],['profile-mic',muted?'micOff':'mic'],['deafen',deaf?'audioOff':'headphones'],['share','screen'],['camera','video'],['leave','phone'],['voice-settings','settings'],['profile-settings','settings'],['settings-shortcut','settings'],['members-toggle','users'],['mobile-menu','menu'],['join-group-icon','enter'],['invite','link'],['top-invite','link'],['room-invite','link']])setIcon($(id),name);$('mute').setAttribute('aria-pressed',String(muted));$('deafen').setAttribute('aria-pressed',String(deaf));$('share').setAttribute('aria-pressed',String(!!screen));$('mute').setAttribute('aria-label',muted?'Ativar microfone':'Desativar microfone');$('deafen').setAttribute('aria-label',deaf?'Ativar áudio':'Silenciar áudio');$('camera').setAttribute('aria-label',camera?'Desligar câmera':'Ativar câmera');$('share').setAttribute('aria-label',screen?'Parar transmissão':'Compartilhar tela');}
 let notificationContext=null,ringTimer=null,ringExpiry=null,incomingCall=null;
-function unlockNotifications(){try{const Audio=window.AudioContext||window.webkitAudioContext;if(Audio){notificationContext=notificationContext||new Audio();notificationContext.resume().catch(()=>{});}}catch{}}
-document.addEventListener('pointerdown',unlockNotifications,{passive:true});document.addEventListener('keydown',unlockNotifications);
-function notifySound(kind){if(localStorage.getItem('voxora-notify-'+kind)==='off'||!notificationContext||notificationContext.state!=='running')return;const volume=Math.max(0,Math.min(1,Number(localStorage.getItem('voxora-notify-volume')??'70')/100));if(!volume)return;
- const festive=localStorage.getItem('voxora-notify-theme')==='natal';const notes=kind==='ring'?(festive?[659,659,659,523,659,784]:[440,554,660,554]):(festive?[784,988,1175]:[740,988]);const now=notificationContext.currentTime;notes.forEach((hz,i)=>{const o=notificationContext.createOscillator(),g=notificationContext.createGain(),t=now+i*(kind==='ring'?.17:.09);o.type='sine';o.frequency.value=hz;g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(Math.max(.0002,.12*volume),t+.015);g.gain.exponentialRampToValueAtTime(.0001,t+.13);o.connect(g);g.connect(notificationContext.destination);o.start(t);o.stop(t+.15);});}
-function clearRing(){clearInterval(ringTimer);clearTimeout(ringExpiry);ringTimer=ringExpiry=null;incomingCall=null;$('incoming-call').hidden=true;}
+const recentMessageNotices=new Set(),ringNotes=new Set();
+async function unlockNotifications(event){
+ if(event&&!event.isTrusted)return;
+ try{
+  const Audio=window.AudioContext||window.webkitAudioContext;
+  if(!Audio)return;
+  if(!notificationContext||notificationContext.state==='closed')notificationContext=new Audio();
+  if(notificationContext.state!=='running')await notificationContext.resume();
+ }catch{}
+}
+document.addEventListener('pointerup',unlockNotifications,{passive:true});
+document.addEventListener('keydown',unlockNotifications);
+document.addEventListener('click',unlockNotifications);
+function notifyMessage(id,viewingChat){
+ if(!id||recentMessageNotices.has(id))return;
+ recentMessageNotices.add(id);
+ if(recentMessageNotices.size>256)recentMessageNotices.delete(recentMessageNotices.values().next().value);
+ const app=$('app');
+ const reading=viewingChat&&!settingsPage&&document.visibilityState==='visible'&&document.hasFocus()&&
+  !app.inert&&!app.classList.contains('show-sidebar');
+ if(!reading)notifySound('message');
+}
+function notifySound(kind){
+ if(localStorage.getItem('voxora-notify-'+kind)==='off'||notificationContext?.state!=='running')return;
+ const volume=Math.max(0,Math.min(1,Number(localStorage.getItem('voxora-notify-volume')??'70')/100));
+ if(!volume)return;
+ const festive=localStorage.getItem('voxora-notify-theme')==='natal';
+ const ring=kind==='ring';
+ const notes=ring?(festive?[659,659,659,523,659,784]:[440,554,660,554]):(festive?[784,988,1175]:[740,988]);
+ const now=notificationContext.currentTime;
+ notes.forEach((hz,i)=>{
+  const tone=notificationContext.createOscillator(),gain=notificationContext.createGain(),t=now+i*(ring?.17:.09);
+  tone.type='sine';tone.frequency.value=hz;
+  gain.gain.setValueAtTime(.0001,t);
+  gain.gain.exponentialRampToValueAtTime(Math.max(.0002,.12*volume),t+.015);
+  gain.gain.exponentialRampToValueAtTime(.0001,t+.13);
+  tone.connect(gain);gain.connect(notificationContext.destination);
+  tone.onended=()=>{ringNotes.delete(tone);tone.disconnect();gain.disconnect();};
+  tone.start(t);tone.stop(t+.15);
+  if(ring&&incomingCall)ringNotes.add(tone);
+ });
+}
+function stopRingNotes(){
+ for(const tone of ringNotes)tone.stop();
+ ringNotes.clear();
+}
+function clearRing(){clearInterval(ringTimer);clearTimeout(ringExpiry);ringTimer=ringExpiry=null;stopRingNotes();incomingCall=null;$('incoming-call').hidden=true;}
 function showIncoming(data){if(!state||!data||data.expires<=Date.now()||voice?.channel===data.channel)return;clearRing();incomingCall=data;$('incoming-caller').textContent=data.name+' está chamando você';$('incoming-room').textContent=data.room;$('incoming-call').hidden=false;notifySound('ring');ringTimer=setInterval(()=>notifySound('ring'),2500);ringExpiry=setTimeout(clearRing,Math.max(0,data.expires-Date.now()));}
 function updateIncoming(snapshot){if(!incomingCall)return;const channel=snapshot.groups.find(g=>g.id===incomingCall.group)?.channels.find(c=>c.id===incomingCall.channel);if(!channel?.participants.some(p=>p.id===incomingCall.caller)||voice?.channel===incomingCall.channel)clearRing();}
 $('accept-call').onclick=safe(async()=>{const call=incomingCall;if(!call)return;clearRing();selectGroup(call.group);selectChannel(call.channel);await joinVoice(call.group,call.channel);});
 $('decline-call').onclick=clearRing;
 function inviteMemberToCall(member){if(!voice||reconnecting)return;return api('call-invite',{client,group:voice.group,channel:voice.channel,target:member.id}).then(()=>toast('Convite de chamada enviado.'));}
-function notificationSettings(card){for(const [key,label] of [['message','Som de mensagens'],['ring','Toque de ligação']]){const row=el('label','check-label'),check=el('input');check.type='checkbox';check.checked=localStorage.getItem('voxora-notify-'+key)!=='off';check.onchange=()=>localStorage.setItem('voxora-notify-'+key,check.checked?'on':'off');row.append(check,document.createTextNode(label));card.append(row);}
- const label=el('label','','Tema dos sons'),theme=el('select');for(const [value,title] of [['default','Padrão'],['natal','Natal']]){const o=el('option','',title);o.value=value;theme.append(o);}theme.value=localStorage.getItem('voxora-notify-theme')||'default';theme.onchange=()=>{localStorage.setItem('voxora-notify-theme',theme.value);notifySound('message');};label.append(theme);const vLabel=el('label','','Volume das notificações'),vol=el('input');vol.type='range';vol.min='0';vol.max='100';vol.value=localStorage.getItem('voxora-notify-volume')||'70';vol.oninput=()=>localStorage.setItem('voxora-notify-volume',vol.value);vLabel.append(vol);card.append(label,vLabel,button('secondary','Testar toque',()=>notifySound('ring')),button('secondary','Testar mensagem',()=>notifySound('message')));}
+async function previewNotification(kind){await unlockNotifications();notifySound(kind);}
+function notificationSettings(card){
+ for(const [key,label] of [['message','Som de mensagens'],['ring','Toque de ligação']]){
+  const row=el('label','check-label'),check=el('input');
+  check.type='checkbox';check.checked=localStorage.getItem('voxora-notify-'+key)!=='off';
+  check.onchange=()=>{
+   localStorage.setItem('voxora-notify-'+key,check.checked?'on':'off');
+   if(key==='ring'&&!check.checked)stopRingNotes();
+  };
+  row.append(check,document.createTextNode(label));card.append(row);
+ }
+ const label=el('label','','Tema dos sons'),theme=el('select');
+ for(const [value,title] of [['default','Padrão'],['natal','Natal']]){
+  const option=el('option','',title);option.value=value;theme.append(option);
+ }
+ theme.value=localStorage.getItem('voxora-notify-theme')||'default';
+ theme.onchange=()=>{
+  localStorage.setItem('voxora-notify-theme',theme.value);
+  previewNotification('message');
+ };
+ label.append(theme);
+ const volumeLabel=el('label','','Volume das notificações'),volume=el('input');
+ volume.type='range';volume.min='0';volume.max='100';volume.value=localStorage.getItem('voxora-notify-volume')||'70';
+ volume.oninput=()=>{
+  localStorage.setItem('voxora-notify-volume',volume.value);
+  if(volume.value==='0')stopRingNotes();
+ };
+ volumeLabel.append(volume);
+ card.append(label,volumeLabel,button('secondary','Testar toque',()=>previewNotification('ring')),
+  button('secondary','Testar mensagem',()=>previewNotification('message')));
+}
 
 function renderVoice(c,g,changed){const content=$('content'),inCall=voice?.channel===c.id;let stage=$('voice-stage');if(changed||!stage){const hero=el('div','voice-hero'),heading=el('div');heading.append(el('h2','',c.name),el('p','','Converse com seus amigos e assista às transmissões.'));hero.append(heading,el('div','voice-buttons'));stage=el('div','stage');stage.id='voice-stage';content.replaceChildren(hero,stage);}const actions=content.querySelector('.voice-buttons');actions.replaceChildren();if(!inCall){const b=button('primary',joining?'Conectando…':'Entrar na chamada',safe(()=>joinVoice(g.id,c.id)));b.disabled=joining;actions.append(b);}else actions.append(el('span','eyebrow',reconnecting?'● RECONECTANDO…':'● CONECTADO'));if(c.owner===state.me.id||g.owner===state.me.id){actions.append(button('icon-button','⋯',()=>modal('Excluir canal','Esta ação remove o canal para todos os membros.',[],'Excluir',async()=>{const r=await api('delete-channel',{group:g.id,channel:c.id});setState(r.state);}), 'Excluir canal'));}
 if(inCall)for(const p of c.participants){let changedWatch=false;if(!p.screen&&watchedScreen.delete(p.id))changedWatch=true;if(!p.camera&&watchedCamera.delete(p.id))changedWatch=true;if(changedWatch){sendWatch(p.id);const peer=peers.get(p.id);if(peer)applyRemoteVolume(peer,p.id);}}const streams=c.participants.filter(p=>p.screen&&(p.id===client||watchedScreen.has(p.id))&&inCall);const wanted=new Set(streams.map(p=>p.id));for(const card of [...stage.querySelectorAll('.stream-card')])if(!wanted.has(card.dataset.peer))card.remove();for(const p of streams){let card=[...stage.querySelectorAll('.stream-card')].find(x=>x.dataset.peer===p.id);if(!card){card=el('div','stream-card');card.dataset.peer=p.id;const header=el('header');header.append(el('span','',p.name+' · compartilhando tela'),el('span','live','AO VIVO'));const video=el('video');video.autoplay=true;video.playsInline=true;video.muted=true;video.controls=p.id===client;if(p.id!==client){addStreamVolumeControl(header,p);}const full=button('icon-button stream-fullscreen','',safe(()=>toggleStreamFullscreen(card)),'Tela cheia');full.append(fullscreenGlyph());full.setAttribute('aria-label','Tela cheia');header.append(full);const player=el('div','stream-player');player.append(video);if(p.id!==client)addQualityControl(player,card,video,p.id);card.append(header,player);stage.insertBefore(card,stage.querySelector('.people-grid'));}const v=card.querySelector('video'),media=p.id===client?screen:remote.get(p.id)?.video;if(v.srcObject!== (media||null)){v.srcObject=media||null;if(media)v.play().catch(()=>{});}}

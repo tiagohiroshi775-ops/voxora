@@ -29,3 +29,33 @@ Latências são medidas do cliente local, da requisição até consumir o corpo.
 - **Consulta indexada.** Em `EXPLAIN (ANALYZE, BUFFERS)`, a página no meio das 25.000 linhas retornou 41 linhas, incluindo a usada para detectar a próxima página. O PostgreSQL fez uma varredura reversa de `voxora_social_messages_pkey`, com cinco blocos em cache, zero leituras de disco e tempo de execução de 0,106 ms.
 - **Custo das leituras sob carga.** A consulta PostgreSQL acrescenta uma ida ao banco onde a base podia paginar um array em memória. Entre 4 e 32 trabalhadores, a branch teve maior p95 e uso de CPU do Node. A carga combinada não isolou a contribuição de cada etapa dessa diferença.
 - **Limite arquitetural restante.** As escritas duráveis ainda serializam o documento JSONB legado. O teste misto alterou flags de voz em memória e não quantificou o gargalo de gravações duráveis, a capacidade WebRTC ou a capacidade de uma implantação com várias réplicas.
+
+## Reexecução da etapa 5 · 6 de dezembro de 2026
+
+Repetição do mesmo cenário na branch de revisão, baseada em `352eaff`, com Node 24.22.3, PostgreSQL embutido 16.16, 2 vCPUs e limite de 8 GiB. O processo do servidor, PostgreSQL e o gerador compartilharam a máquina. Foram observados os seguintes resultados em uma única execução.
+
+| Trabalhadores | HTTP 200/s | p95 (ms) | p99 (ms) | CPU Node (%) | Pico RSS (MiB) | SSE (MiB) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 | 39,80 | 2,32 | 5,78 | 5,07 | 103,6 | 37,4 |
+| 16 | 158,52 | 5,38 | 12,82 | 13,11 | 108,9 | 148,3 |
+| 32 | 317,22 | 5,75 | 11,14 | 20,87 | 139,9 | 296,6 |
+| 64 | 634,18 | 10,00 | 15,39 | 29,89 | 142,8 | 345,1 |
+| 128 | 1.268,04 | 11,53 | 18,05 | 45,69 | 149,2 | 415,8 |
+| 192 | 1.905,29 | 14,90 | 37,28 | 55,06 | 150,1 | 425,5 |
+
+As 35.009 requisições retornaram HTTP 200 e nenhuma das 24 conexões SSE caiu. O PostgreSQL retornou a página em 0,073 ms com cinco blocos em cache e zero leituras de disco, por varredura reversa de `voxora_social_messages_pkey`. O ambiente desta execução sustentou a maior carga oferecida pelo teste sem alcançar o limite de admissão. A diferença em relação à medição histórica indica que o patamar depende do ambiente. Esses números medem o cenário e o processo Node locais. A qualidade e a capacidade de mídia e o comportamento em redes reais continuam pendentes.
+
+### Rajadas de gravações duráveis
+
+`npm run test:load -- --writes` usa o mesmo PostgreSQL descartável. Cada etapa envia 48 mensagens de texto reais pela API, com contas sintéticas distintas, sem conexões SSE. A projeção SQL e o histórico JSONB são comparados com todas as respostas confirmadas. Os 288 envios retornaram HTTP 200 e a revisão avançou exatamente 48 vezes em cada etapa.
+
+| Histórico no início | Trabalhadores | HTTP 200/s | p95 (ms) | Pico RSS (MiB) | WAL da etapa (MiB) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1.000 | 1 | 50,95 | 26,52 | 84,8 | 10,4 |
+| 1.048 | 8 | 65,45 | 135,54 | 104,5 | 10,6 |
+| 1.096 | 24 | 66,38 | 368,68 | 140,0 | 10,8 |
+| 25.000 | 1 | 5,74 | 188,74 | 205,2 | 116,5 |
+| 25.048 | 8 | 5,38 | 1.898,78 | 241,3 | 116,8 |
+| 25.096 | 24 | 5,65 | 4.288,42 | 303,1 | 117,0 |
+
+Com 25 mil mensagens, a concorrência aumentou a espera e a memória sem aumentar a vazão. O avanço do WAL mede o volume gerado no cluster descartável, incluindo a atualização do documento legado e da projeção. Ele informa o dimensionamento de I/O, replicação e retenção. Antes de aumentar o volume esperado, meça o p95 de envio e a fila de gravação em uma carga representativa. A migração para gravações por entidade precisa preservar a atomicidade de mensagens, anexos e projeções e passar no ensaio de restauração.

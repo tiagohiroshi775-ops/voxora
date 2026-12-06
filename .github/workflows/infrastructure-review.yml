@@ -21,10 +21,6 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
-    env:
-      VOXORA_INFRA_TEST_DATABASE_URL: postgresql://voxora_test:isolated-test-only@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/voxora_test
-      VOXORA_SOCIAL_TEST_DATABASE_URL: postgresql://voxora_test:isolated-test-only@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/voxora_test
-      BACKUP_TEST_DATABASE_URL: postgresql://voxora_test:isolated-test-only@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/voxora_test
     steps:
       - uses: actions/checkout@v4
         with:
@@ -33,8 +29,14 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci --ignore-scripts
-      - run: npm test
+      - name: Test suite and disposable PostgreSQL restore
+        env:
+          VOXORA_INFRA_TEST_DATABASE_URL: postgresql://voxora_test:isolated-test-only@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/voxora_test
+          VOXORA_SOCIAL_TEST_DATABASE_URL: postgresql://voxora_test:isolated-test-only@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/voxora_test
+          BACKUP_TEST_DATABASE_URL: postgresql://voxora_test:isolated-test-only@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/voxora_test
+        run: |
+          npm test
+          node qa/backup-roundtrip.cjs
       - run: npm audit --audit-level=high
-      - run: node qa/backup-roundtrip.cjs
       - run: npx playwright install --with-deps chromium
       - run: node qa/sse-reconnect.cjs

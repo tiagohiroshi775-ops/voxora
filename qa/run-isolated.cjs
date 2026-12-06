@@ -69,9 +69,11 @@ async function runIsolated(run, databaseUrl = '') {
 
 async function main() {
   const mode = process.argv[2];
-  if (!['browser', 'desktop', 'social'].includes(mode)) throw new Error('Choose browser, desktop or social');
+  const scripts = {desktop:'desktop-parity.cjs', browser:'browser-smoke.cjs', social:'social-browser.cjs',
+    sounds:'notification-sounds.cjs', mobile:'mobile-browser.cjs'};
+  if (!Object.hasOwn(scripts, mode)) throw new Error('Choose browser, desktop, social, sounds or mobile');
   const command = mode === 'desktop' ? require('../desktop/node_modules/electron') : process.execPath;
-  const script = {desktop: 'desktop-parity.cjs', browser: 'browser-smoke.cjs', social: 'social-browser.cjs'}[mode];
+  const script = scripts[mode];
   await runIsolated(async env => {
     if (mode === 'desktop') await mkdir(env.VOXORA_TEST_PROFILE);
     const [code, signal] = await start(command, [join(__dirname, script)], env).done;

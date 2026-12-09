@@ -1,0 +1,143 @@
+name: Voxora 1.6.0 candidate validation
+on:
+  push:
+    branches: [codex/voxora-1.6.0-rc, codex/voxora-1.6.0-release]
+permissions:
+  contents: read
+jobs:
+  postgres-and-audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: voxora_test
+          POSTGRES_PASSWORD: isolated-test-only
+          POSTGRES_DB: voxora_test
+        ports: [5432/tcp]
+        options: >-
+          --health-cmd "pg_isready -U voxora_test -d voxora_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts
+      - name: Unit tests and PostgreSQL integration
+        env:
+          VOXORA_INFRA_TEST_DATABASE_URL: postgresql://voxora_test:isolated-test-only@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/voxora_test
+          VOXORA_SOCIAL_TEST_DATABASE_URL: postgresql://voxora_test:isolated-test-only@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/voxora_test
+        run: npm test
+      - name: Restore encrypted backup in disposable PostgreSQL
+        env:
+          BACKUP_TEST_DATABASE_URL: postgresql://voxora_test:isolated-test-only@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/voxora_test
+        run: node qa/backup-roundtrip.cjs
+      - name: Server dependency audit
+        run: npm audit
+
+  chromium:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts
+      - id: browsers
+        run: npx --no-install playwright install --with-deps chromium
+      - name: Call media and quality controls
+        run: npm run test:browser
+      - name: Call permissions
+        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
+        run: npm run test:calls
+      - name: Private conversations, images and presence
+        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
+        run: npm run test:social-browser
+      - name: Mobile layout, installation metadata and browser media
+        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
+        env:
+          VOXORA_QA_MOBILE_REAL_MEDIA: '1'
+        run: npm run test:mobile
+      - name: Message and call sounds
+        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
+        run: npm run test:sounds
+      - name: SSE reconnection
+        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
+        run: node qa/sse-reconnect.cjs
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts
+      - run: npm ci --ignore-scripts
+        working-directory: desktop
+      - name: Desktop dependency audit
+        working-directory: desktop
+        run: |
+          npm audit --audit-level=high
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm audit --omit=dev
+      - run: npx --no-install install-electron
+        working-directory: desktop
+      - name: Shared frontend and media in Electron on Windows
+        run: npm run test:desktop
+      - name: Build unsigned Windows NSIS installer
+        working-directory: desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npm run dist
+      - name: Install and uninstall on the isolated runner
+        shell: pwsh
+        run: |
+          $version = (Get-Content desktop/package.json -Raw | ConvertFrom-Json).version
+          $installer = Get-Item "desktop/dist/Voxora-Setup-${version}.exe" -ErrorAction Stop
+          $stream = $installer.OpenRead()
+          try {
+            if ($stream.ReadByte() -ne 77 -or $stream.ReadByte() -ne 90) {
+              throw 'Installer is missing the Windows executable header'
+            }
+          } finally { $stream.Dispose() }
+          $hash = (Get-FileHash -Algorithm SHA256 $installer.FullName).Hash
+          $signature = (Get-AuthenticodeSignature -LiteralPath $installer.FullName).Status
+          Write-Output "Installer SHA256 $hash"
+          Write-Output "Installer Authenticode status $signature"
+          Set-Content -LiteralPath "$($installer.FullName).sha256" -Encoding ascii -Value "$($hash.ToLowerInvariant())  $($installer.Name)"
+
+          $installDir = Join-Path $env:RUNNER_TEMP "voxora-rc-install-$([guid]::NewGuid())"
+          $app = Join-Path $installDir 'Voxora.exe'
+          # Silent assisted NSIS setup skips the finish page and app launch.
+          $install = Start-Process -FilePath $installer.FullName -ArgumentList @('/S', '/currentuser', "/D=$installDir") -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "NSIS install exited $($install.ExitCode)" }
+          $uninstaller = Get-ChildItem -LiteralPath $installDir -Filter 'Uninstall *.exe' -File
+          if (@($uninstaller).Count -ne 1) { throw 'Expected one installed uninstaller' }
+          try {
+            if (!(Test-Path -LiteralPath $app -PathType Leaf)) { throw 'Voxora executable was not installed' }
+          } finally {
+            $uninstall = Start-Process -FilePath $uninstaller.FullName -ArgumentList @('/S', '/currentuser') -Wait -PassThru
+            if ($uninstall.ExitCode -ne 0) { throw "NSIS uninstall exited $($uninstall.ExitCode)" }
+          }
+          if (Test-Path -LiteralPath $app) { throw 'Voxora executable remains after uninstall' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Voxora-Windows-1.6.0-candidate
+          path: |
+            desktop/dist/Voxora-Setup-*.exe
+            desktop/dist/Voxora-Setup-*.exe.sha256
+          if-no-files-found: error
+          retention-days: 7

@@ -1,16 +1,27 @@
 {
   "name": "voxora",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "private": true,
   "description": "Grupos, chamadas de voz e compartilhamento de tela",
   "scripts": {
     "start": "node server.js",
-    "test": "node --test"
+    "test": "node --test",
+    "test:load": "node qa/infrastructure-load.cjs",
+    "test:browser": "node qa/run-isolated.cjs browser",
+    "test:calls": "node qa/run-isolated.cjs calls",
+    "test:desktop": "node qa/run-isolated.cjs desktop",
+    "test:social-browser": "node qa/run-isolated.cjs social",
+    "test:sounds": "node qa/run-isolated.cjs sounds",
+    "test:mobile": "node qa/run-isolated.cjs mobile"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=20.9.0"
   },
   "dependencies": {
-    "pg": "^8.13.0"
+    "pg": "^8.13.0",
+    "sharp": "0.35.6"
+  },
+  "devDependencies": {
+    "playwright": "1.65.2"
   }
 }

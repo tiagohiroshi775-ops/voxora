@@ -110,6 +110,19 @@ const socialInterface = (() => {
     await refresh();
   }
 
+  function profileActions(user) {
+    if (!user?.id || user.id === state.me.id) return [];
+    const relation = relationships.find(item => item.user?.id === user.id);
+    const blocked = blocks.some(item => (typeof item === 'string' ? item : item.id || item.user?.id) === user.id);
+    const run = operation => async () => { await relationship(user.id, operation); $('modal').close(); };
+    if (blocked) return [action('Desbloquear', run('unblock'))];
+    return [
+      action('Enviar mensagem privada', async () => { await direct(user); $('modal').close(); }),
+      ...(relation?.status === 'accepted' ? [action('Remover amigo', run('remove'))] : !relation ? [action('Adicionar amigo', run('request'))] : []),
+      action('Bloquear usuário', run('block')),
+    ];
+  }
+
   function userRow(user, controls) {
     const row = el('div', 'vox-social-person');
     const details = el('div', 'vox-social-person-info');
@@ -652,5 +665,5 @@ const socialInterface = (() => {
   });
 
   return {subscribe, render, refreshSoon, attachComposer, attachmentView, upload, artworkImage, serverArtwork,
-    isViewingConversation};
+    isViewingConversation, profileActions};
 })();

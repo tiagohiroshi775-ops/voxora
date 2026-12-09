@@ -589,12 +589,19 @@ const socialInterface = (() => {
       const time = el('time', '', date.toLocaleString('pt-BR', {dateStyle: 'short', timeStyle: 'short'}));
       time.dateTime = date.toISOString();
       const meta = el('div');
-      meta.append(el('strong', '', name), time);
+      const profileName = author ? button('message-profile-name', name, () => showMember(author), 'Abrir perfil de ' + name) : el('strong', '', name);
+      meta.append(profileName, time);
       body.append(meta);
       if (message.text) body.append(el('p', '', message.text));
       const attachment = attachmentView(message.attachment);
       if (attachment) body.append(attachment);
-      row.append(avatar(name, false, author?.online, author?.avatar), body);
+      const photo = avatar(name, false, author?.online, author?.avatar);
+      if (author) {
+        const profile = button('message-profile-avatar', '', () => showMember(author), 'Abrir perfil de ' + name);
+        profile.setAttribute('aria-label', 'Abrir perfil de ' + name);
+        profile.append(photo);
+        row.append(profile, body);
+      } else row.append(photo, body);
       return row;
     }));
     if (atEnd) history.scrollTop = history.scrollHeight;

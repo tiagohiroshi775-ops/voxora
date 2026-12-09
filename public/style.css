@@ -88,3 +88,6 @@
  .stream-player-button,.stream-viewer-exit{min-width:48px;min-height:48px}
  .stream-player-controls{gap:4px;padding-inline:6px}
 }
+
+.message-profile-name,.message-profile-avatar{background:transparent;color:inherit;padding:0;border:0;border-radius:6px;flex:none}.message-profile-name{font-weight:700;text-align:left}.message-profile-name:hover{text-decoration:underline}.message-profile-avatar{align-self:flex-start;display:grid;place-items:center}.message-profile-avatar:hover{outline:1px solid var(--lime)}
+@media(max-width:680px){.message-profile-avatar{min-width:44px;min-height:44px}}

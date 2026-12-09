@@ -152,7 +152,7 @@ const socialInterface = (() => {
     const nav = el('nav', 'vox-social-nav');
     nav.setAttribute('aria-label', 'Área social');
     const incoming = relationships.filter(item => item.status === 'pending' && item.to === state.me.id).length;
-    for (const [key, label] of [['all', 'Amigos'], ['online', 'Online'], ['requests', 'Solicitações' + (incoming ? ' (' + incoming + ')' : '')], ['blocked', 'Bloqueados']]) {
+    for (const [key, label] of [['all', 'Amigos'], ['requests', 'Solicitações' + (incoming ? ' (' + incoming + ')' : '')], ['blocked', 'Bloqueados']]) {
       const option = action(label, () => {
         current = undefined;
         messages.clear();
@@ -167,15 +167,7 @@ const socialInterface = (() => {
     const head = el('div', 'channel-section');
     head.append(el('span', '', 'Conversas privadas'), action('Novo grupo', makeGroup, 'channel vox-social-new'));
     nav.append(head);
-    const unread = el('label', 'check-label');
-    const toggle = el('input');
-    toggle.type = 'checkbox';
-    toggle.checked = navOnlyUnread;
-    toggle.onchange = () => { navOnlyUnread = toggle.checked; delete node.dataset.socialSignature; renderSidebar(); };
-    unread.append(toggle, document.createTextNode('Apenas não lidas'));
-    nav.append(unread);
     for (const conversation of conversations) {
-      if (navOnlyUnread && !conversation.unread && current !== conversation.id) continue;
       const item = action(title(conversation), () => open(conversation.id), 'channel');
       const icon = artworkImage(conversation, 'icon');
       if (icon) item.prepend(icon);
@@ -320,7 +312,16 @@ const socialInterface = (() => {
       previewDialog = dialog;
       dialog.addEventListener('close', () => URL.revokeObjectURL(objectUrl), {once: true});
     });
-    form.prepend(action('Imagem', () => file.click()), file);
+    const attach = action('', () => file.click(), 'secondary vox-attach-icon');
+    attach.title = 'Adicionar imagem';
+    attach.setAttribute('aria-label', 'Adicionar imagem');
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    for (const [key, value] of Object.entries({viewBox:'0 0 24 24',width:'22',height:'22',fill:'none',stroke:'currentColor','stroke-width':'2','stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':'true'})) svg.setAttribute(key,value);
+    const shape = document.createElementNS(svg.namespaceURI,'path');
+    shape.setAttribute('d','M21 11v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8M3 16l5-5 5 5 3-3 5 5M19 3v6M16 6h6');
+    svg.append(shape);
+    attach.append(svg);
+    form.prepend(attach, file);
     file.onchange = () => {
       preview(file.files[0]);
       file.value = '';

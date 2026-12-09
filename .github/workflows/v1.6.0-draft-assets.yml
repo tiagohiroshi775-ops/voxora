@@ -1,0 +1,50 @@
+name: Attach verified assets to the Voxora 1.6.0 draft
+on:
+  push:
+    branches: [codex/voxora-v1.6.0-assets]
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: voxora-v1.6.0-draft-assets
+  cancel-in-progress: false
+jobs:
+  attach:
+    if: github.repository == 'tiagohiroshi775-ops/voxora'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      actions: read
+      contents: write
+    env:
+      TARGET_SHA: dc73efdd543c2eeaf8d6bdaf220a35e4246364e5
+      WINDOWS_RUN: '48349613778'
+      WINDOWS_ARTIFACT_ID: '16306233527'
+      INSTALLER_SHA256: 4652facfc4eec791d2e4909d381af7ab6c1845dca88cb692e1d2d90f8510beda
+    steps:
+      - name: Confirm the tested revision and draft target
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$WINDOWS_RUN" --jq '.head_sha + " " + .conclusion')" == "$TARGET_SHA success" ]]
+          [[ "$(gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$WINDOWS_ARTIFACT_ID" --jq '.workflow_run.id')" == "$WINDOWS_RUN" ]]
+          [[ "$(gh release view v1.6.0 --repo "$GITHUB_REPOSITORY" --json isDraft,targetCommitish --jq '(.isDraft|tostring) + " " + .targetCommitish')" == "true $TARGET_SHA" ]]
+      - uses: actions/download-artifact@v4
+        with:
+          name: Voxora-Windows-1.6.0-candidate
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+          run-id: ${{ env.WINDOWS_RUN }}
+          path: artifacts
+      - name: Verify and attach the NSIS installer and checksum
+        working-directory: artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha256sum -c Voxora-Setup-1.6.0.exe.sha256
+          printf '%s  %s\n' "$INSTALLER_SHA256" Voxora-Setup-1.6.0.exe | sha256sum -c -
+          [[ "$(gh release view v1.6.0 --repo "$GITHUB_REPOSITORY" --json isDraft,targetCommitish --jq '(.isDraft|tostring) + " " + .targetCommitish')" == "true $TARGET_SHA" ]]
+          gh release upload v1.6.0 --repo "$GITHUB_REPOSITORY" Voxora-Setup-1.6.0.exe Voxora-Setup-1.6.0.exe.sha256
+          gh release view v1.6.0 --repo "$GITHUB_REPOSITORY" --json isDraft,targetCommitish,assets --jq '{isDraft,targetCommitish,assets:[.assets[].name]}'

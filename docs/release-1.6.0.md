@@ -1,12 +1,12 @@
 # Voxora 1.6.0 · candidata a lançamento
 
-A branch `codex/voxora-1.6.0-rc` reúne as frentes da [issue #4](https://github.com/tiagohiroshi775-ops/voxora/issues/4). Use o SHA do PR final para conferir os resultados de CI. Reviews históricos de uma frente precisam ser revalidados no código integrado.
+A branch `codex/voxora-1.6.0-release` reaplica sobre `main` os commits da candidata `31e49bf` da [issue #4](https://github.com/tiagohiroshi775-ops/voxora/issues/4). A árvore reconciliada era idêntica à da candidata antes dos ajustes de release. Use o SHA do PR final para conferir o CI. Consulte o [procedimento de deploy e rollback](deploy-1.6.0.md) antes da mudança em produção.
 
 ## Notas da versão
 
 - Chamadas com recuperação de mídia e reconexão, recuperação de microfone mediante ação do usuário, controles de câmera e aceite por espectador para câmera e tela. O player mostra a resolução e os FPS recebidos quando o navegador disponibiliza a medição.
 - Conversas privadas e em grupo, amizades, presença, imagens vinculadas às permissões de cada conversa ou canal e personalização visual de servidores e conversas.
-- Sons distintos para toques e mensagens, preferências de áudio e navegação adaptada a telas estreitas. A instalação móvel é PWA via HTTPS. As etapas e restrições de cada plataforma estão descritas no [README](../README.md#instalação-móvel-pwa).
+- Sons distintos para toques e mensagens com o app ativo, preferências de áudio e navegação adaptada a telas estreitas. A instalação móvel é PWA via HTTPS. As etapas e restrições de cada plataforma estão descritas no [README](../README.md#instalação-móvel-pwa).
 - Painel administrativo protegido por 2FA, limites por processo e de uploads, paginação social indexada no PostgreSQL, tentativas de reconexão SSE com espera crescente e ensaio de backup criptografado com restauração em schema descartável. [Infraestrutura](../infrastructure/README.md)
 
 ## Revisões de origem

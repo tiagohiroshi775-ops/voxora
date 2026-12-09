@@ -1,7 +1,7 @@
 name: Voxora 1.6.0 candidate validation
 on:
   push:
-    branches: [codex/voxora-1.6.0-rc]
+    branches: [codex/voxora-1.6.0-rc, codex/voxora-1.6.0-release]
 permissions:
   contents: read
 jobs:
@@ -117,6 +117,7 @@ jobs:
           $signature = (Get-AuthenticodeSignature -LiteralPath $installer.FullName).Status
           Write-Output "Installer SHA256 $hash"
           Write-Output "Installer Authenticode status $signature"
+          Set-Content -LiteralPath "$($installer.FullName).sha256" -Encoding ascii -Value "$($hash.ToLowerInvariant())  $($installer.Name)"
 
           $installDir = Join-Path $env:RUNNER_TEMP "voxora-rc-install-$([guid]::NewGuid())"
           $app = Join-Path $installDir 'Voxora.exe'
@@ -135,6 +136,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Voxora-Windows-1.6.0-candidate
-          path: desktop/dist/Voxora-Setup-*.exe
+          path: |
+            desktop/dist/Voxora-Setup-*.exe
+            desktop/dist/Voxora-Setup-*.exe.sha256
           if-no-files-found: error
           retention-days: 7

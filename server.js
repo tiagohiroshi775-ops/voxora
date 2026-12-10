@@ -79,6 +79,7 @@ async function initStorage(){
   await save();
 }
 const online = new Map();
+const callOwners = new Map();
 const id = () => crypto.randomUUID();
 const code = () => { let c; do {c=crypto.randomBytes(5).toString('hex').toUpperCase()} while(db.groups.some(g=>g.code===c||g.channels.some(r=>r.code===c))); return c; };
 const hash = t => crypto.createHash('sha256').update(t).digest('hex');
@@ -292,7 +293,27 @@ const server=http.createServer({headersTimeout:10_000, requestTimeout:20_000,
       case '/api/invite': {limit('invite:'+uid,12,60000);const val=clean(b.code,32).toUpperCase();const g=db.groups.find(x=>x.code===val||x.channels.some(c=>c.code===val));if(!g)fail(404,'Código de convite inválido.');const c=g.channels.find(x=>x.code===val);if(!member(g,uid))g.members.push(uid);if(!g.owner){g.owner=uid;for(const ch of g.channels)if(!ch.owner)ch.owner=uid;}if(c&&!c.allowed.includes(uid))c.allowed.push(uid);await save();result={group:g.id,channel:c?.id};break;}
       case '/api/channels': {const g=findGroup(b.group,uid);const name=clean(b.name,40);if(name.length<2)fail(400,'Nome do canal muito curto.');if(g.channels.length>=50)fail(400,'Limite de canais atingido.');const c=channel(name,b.type==='text'?'text':'voice',uid,!!b.private);g.channels.push(c);await save();result={channel:c.id};break;}
       case '/api/message': {limit('msg:'+uid,30,10000);const {g,c}=findRoom(b.group,b.channel,uid);const msg=clean(b.text,2000);if(c.type!=='text'||!msg)fail(400,'Mensagem inválida.');const message={id:id(),user:uid,name:s.user.name,text:msg,time:Date.now()};c.messages.push(message);const evicted=c.messages.length>500?c.messages.shift():null;const image=evicted?.attachment;if(image)quotas.change(evicted.user,g.id,-image.size);await save({deleteImages:image?[image.id]:[]});for(const target of online.values())if(target.uid!==uid&&accessible(c,target.uid,g))emit(target,'message-notice',{group:g.id,channel:c.id,id:message.id});break;}
-      case '/api/voice': {const client=online.get(b.client);if(!client||client.uid!==uid||client.session!==s.key)fail(409,'Conexão em tempo real indisponível.');if(b.channel){const {c}=findRoom(b.group,b.channel,uid);if(c.type!=='voice')fail(400,'Canal inválido.');if([...online.values()].filter(x=>x.room===c.id&&x.id!==client.id).length>=6)fail(409,'Canal cheio (6 participantes no protótipo).');client.room=c.id;client.muted=!!b.muted;client.screen=false;client.camera=false;}else{client.room=null;client.screen=false;client.camera=false;}break;}
+      case '/api/voice': {
+        const client=online.get(b.client);
+        if(!client||client.uid!==uid||client.session!==s.key)fail(409,'Conexão em tempo real indisponível.');
+        const owner=callOwners.get(uid);
+        if(b.channel){
+          const {c}=findRoom(b.group,b.channel,uid);
+          if(c.type!=='voice')fail(400,'Canal inválido.');
+          if(b.resume===true&&(!owner||owner.id!==client.id||owner.session!==s.key||owner.room!==c.id))fail(409,'Chamada encerrada ou transferida para outro dispositivo.');
+          if([...online.values()].filter(x=>x.room===c.id&&x.uid!==uid).length>=6)fail(409,'Canal cheio (6 participantes no protótipo).');
+          callOwners.set(uid,{id:client.id,session:s.key,room:c.id});
+          for(const other of [...online.values()])if(other.uid===uid&&other.id!==client.id&&other.room){
+            other.room=null;other.screen=false;other.camera=false;
+            emit(other,'call-displaced',{});
+          }
+          client.room=c.id;client.muted=!!b.muted;client.screen=false;client.camera=false;
+        }else{
+          if(owner?.id===client.id&&owner.session===s.key)callOwners.delete(uid);
+          client.room=null;client.screen=false;client.camera=false;
+        }
+        break;
+      }
       case '/api/status': {const client=online.get(b.client);if(!client||client.uid!==uid||client.session!==s.key||!client.room)fail(409,'Você não está em uma chamada.');if(typeof b.muted==='boolean')client.muted=b.muted;if(typeof b.screen==='boolean')client.screen=b.screen;if(typeof b.camera==='boolean')client.camera=b.camera;break;}
       case '/api/call-invite': {limit('call-invite:'+uid,5,60000);const {g,c}=findRoom(b.group,b.channel,uid);const caller=online.get(b.client);if(c.type!=='voice'||!caller||caller.uid!==uid||caller.session!==s.key||caller.room!==c.id||typeof b.target!=='string'||b.target===uid||!accessible(c,b.target,g))fail(403,'Convite indisponível.');const targets=canSeePresence(uid,b.target,db.social,true)?[...online.values()].filter(x=>x.uid===b.target&&x.room!==c.id&&live(x)):[];if(!targets.length)fail(409,'Participante offline ou já na chamada.');const invite={group:g.id,channel:c.id,room:c.name,name:s.user.name,caller:caller.id,expires:Date.now()+30000};for(const target of targets)emit(target,'call-invite',invite);return json(res,200,{ok:true});}
       case '/api/signal': {limit('signal:'+uid,600,60000);const a=online.get(b.client),z=online.get(b.to);if(!a||a.uid!==uid||a.session!==s.key||!a.room||!z||!live(z)||z.room!==a.room)fail(403,'Participante indisponível.');if(!b.signal||typeof b.signal!=='object')fail(400,'Sinal inválido.');emit(z,'signal',{from:a.id,signal:b.signal});return json(res,200,{ok:true});}

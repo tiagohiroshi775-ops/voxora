@@ -239,7 +239,7 @@ setInterval(()=>{
 },2000);
 function refreshQualityInfo(id){for(const controls of document.querySelectorAll('.stream-player-controls')){if(controls.dataset.peer!==id)continue;controls.querySelector('select[aria-label="Qualidade da transmissão"]').value=watchQuality.get(id)||'auto';controls.querySelector('select[aria-label="Taxa de quadros da transmissão"]').value=watchFps.get(id)||'auto';const video=controls.parentElement.querySelector('video');if(video)reportQuality(id,video,controls);}}
 
-const group=()=>state?.groups.find(g=>g.id===gid);const room=()=>group()?.channels.find(c=>c.id===cid);const voiceRoom=()=>state?.groups.find(g=>g.id===voice?.group)?.channels.find(c=>c.id===voice?.channel);const initials=n=>n.trim().split(/\s+/).slice(0,2).map(s=>s[0]?.toUpperCase()).join('');const avatar=(n,small=false,online=false,photo=null)=>{const a=el('div','avatar'+(small?' mini':'')+(online?' online':''),initials(n));let h=0;for(const c of n)h=(h*31+c.charCodeAt(0))%360;a.style.background=`hsl(${h} 36% 39%)`;if(photo)paintAvatar(a,n,photo);return a;};
+const group=()=>state?.groups.find(g=>g.id===gid);const room=()=>group()?.channels.find(c=>c.id===cid);const voiceRoom=()=>state?.groups.find(g=>g.id===voice?.group)?.channels.find(c=>c.id===voice?.channel);const initials=n=>n.trim().split(/\s+/).slice(0,2).map(s=>s[0]?.toUpperCase()).join('');const avatar=(n,small=false,online=false,photo=null)=>{const a=el('div','avatar'+(small?' mini':'')+(online?' online':''),initials(n));a.setAttribute('aria-hidden','true');let h=0;for(const c of n)h=(h*31+c.charCodeAt(0))%360;a.style.background=`hsl(${h} 36% 39%)`;if(photo)paintAvatar(a,n,photo);return a;};
 async function api(path,data){const r=await fetch('/api/'+path,data===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const o=await r.json();if(!r.ok)throw Object.assign(Error(o.error||'Falha na requisição.'),{status:r.status,code:o.code});return o;}
 function toast(t,bad=false){$('toast').textContent=t;$('toast').className='toast'+(bad?' bad':'');$('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').hidden=true,4500);}const safe=fn=>async(...args)=>{try{return await fn(...args)}catch(e){toast(e.message||String(e),true);}};
 function setState(s){if(!s?.me)return;state=s;if(gid&&!group()){gid=null;cid=null;}if(cid&&!room())cid=group()?.channels[0]?.id||null;if(voice&&!reconnecting&&(!voiceRoom()||!voiceRoom().participants.some(p=>p.id===client))&&!joining){cleanupVoice();toast('A chamada foi desconectada.',true);}render();if(!reconnecting)syncPeers();}
@@ -1170,7 +1170,14 @@ function profileDetails(member) {
 }
 
 function profileOptions(host, member, close, reposition = () => {}) {
- host.append(...socialInterface.profileActions(member, close));
+ const active = () => host.isConnected && (host.closest('dialog')?.open ?? true);
+ socialInterface.profileActions(member, close).then(actions => {
+  if (!active()) return;
+  const media = host.querySelector('.user-profile-media');
+  if (media) media.before(...actions);
+  else host.append(...actions);
+  reposition();
+ }).catch(error => { if (active()) toast(error.message, true); });
  const participant = voiceRoom()?.participants.find(item => item.user === member.id);
  if (participant && participant.id !== client && member.id !== state.me.id) {
   const controls = el('section', 'user-profile-media');
@@ -1183,9 +1190,7 @@ function profileOptions(host, member, close, reposition = () => {}) {
  const call = voice;
  const query = new URLSearchParams({client, group:call.group, channel:call.channel, target:member.id});
  api('call-invite?' + query).then(({available}) => {
-  if (!available || voice !== call || reconnecting || !host.isConnected) return;
-  const dialog = host.closest('dialog');
-  if (dialog && !dialog.open) return;
+  if (!available || voice !== call || reconnecting || !active()) return;
   host.prepend(profileAction('Convidar para chamada', 'phoneIncoming', async () => {
    if (voice !== call || reconnecting) return;
    await inviteMemberToCall(member);

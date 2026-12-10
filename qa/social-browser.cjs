@@ -266,6 +266,12 @@ async function main() {
     assert.equal((await caio.context.request.post(origin + '/api/message', {
       data: {group: testServer.id, channel: serverChannel.id, text: 'Perfil em um canal'},
     })).status(), 200);
+    let releaseRelationships;
+    const relationshipsPending = new Promise(resolve => {releaseRelationships = resolve;});
+    await ana.context.route(origin + '/api/social/relationships', async route => {
+      await relationshipsPending;
+      await route.continue();
+    });
     await ana.page.reload();
     const serverButton = user => user.page.getByRole('button', {name: 'Servidor de teste', exact: true});
     await serverButton(ana).click();
@@ -275,6 +281,7 @@ async function main() {
     await profile(ana).getByRole('heading', {name: caio.name, exact: true}).waitFor();
     await dismissProfile(ana);
     await button(ana.page.locator('.chat'), 'Abrir perfil de ' + caio.name).click();
+    releaseRelationships();
     await button(profile(ana), 'Enviar mensagem privada').click();
     await profile(ana).waitFor({state: 'hidden'});
     await ana.page.locator('.vox-social-chat').getByRole('heading', {name: caio.name, exact: true}).waitFor();

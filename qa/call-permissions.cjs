@@ -68,6 +68,13 @@ async function verify() {
   assert.deepEqual(await page.evaluate(() => voice), call);
   assert.equal(await page.evaluate(() => window.captureRequests.at(-1).audio.noiseSuppression), true);
 
+  await page.locator('#profile-trigger').click({ button: 'right' });
+  const pitchDialog = page.getByRole('dialog', { name: 'Alterar voz' });
+  const pitch = pitchDialog.getByRole('slider', { name: 'Tonalidade da minha voz' });
+  await pitch.press('Home');
+  await pitchDialog.getByRole('button', { name: 'Salvar' }).click();
+  await waitForState(page, () => pitchNode?.parameters.get('semitones').value === -6, 'applied pitch');
+
   await page.evaluate(() => {
    const track = mic.getAudioTracks()[0];
    track.stop();
@@ -77,6 +84,7 @@ async function verify() {
   await mute.click();
   await waitForState(page, () => micRecovery === null && !muted && mic?.active, 'live microphone after reconnect');
   assert.deepEqual(await page.evaluate(() => voice), call);
+  await waitForState(page, () => pitchNode?.parameters.get('semitones').value === -6, 'pitch retained after mic recovery');
 
   const beforeCamera = await page.evaluate(() => window.captureRequests.filter(request => request.video).length);
   assert.equal(beforeCamera, 0);
@@ -86,7 +94,7 @@ async function verify() {
   await page.getByRole('button', { name: 'Desligar câmera', exact: true }).click();
   await waitForState(page, () => camera === null, 'camera shutdown');
 
-  console.log('Listener-only entry, denied permission, mic recovery and explicit camera capture passed.');
+  console.log('Listener-only entry, denied permission, mic recovery, pitch and explicit camera capture passed.');
  } finally {
   await browser.close();
  }

@@ -109,6 +109,11 @@ test('uma conta mantém uma chamada entre dispositivos, corridas e reconexões',
   assert.equal((await request('voice',{...loser,resume:true},pcWins?b.cookie:a.cookie)).body.code,'CALL_DISPLACED');
   assert.equal((await request('voice',{...winner,resume:true},pcWins?a.cookie:b.cookie)).status,200);
   assert.deepEqual(await participants(),[winner.client]);
+
+  assert.equal((await request('logout',{},pcWins?a.cookie:b.cookie)).status,200);
+  const remainingCookie=pcWins?b.cookie:a.cookie;
+  assert.equal((await request('voice',{...loser,resume:true},remainingCookie)).body.code,'CALL_ENDED');
+  assert.equal((await request('voice',{...loser,call:randomUUID()},remainingCookie)).status,200);
 });
 
 test('perfil, privacidade, foto, alteração de conta e transmissão simultânea por qualquer membro',async()=>{

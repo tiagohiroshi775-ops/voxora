@@ -111,11 +111,12 @@ const socialInterface = (() => {
     return true;
   }
 
-  function profileActions(user, close) {
-    if (!loaded || !user?.id || user.id === state.me.id) return [];
-    const relation = relationships.find(item => item.user?.id === user.id);
+  async function profileActions(user, close) {
+    if (!user?.id || user.id === state.me.id) return [];
+    const relations = loaded ? {relationships, blocks} : await request('relationships');
+    const relation = relations.relationships.find(item => item.user?.id === user.id);
     const run = operation => async () => { if (await relationship(user.id, operation)) close(); };
-    if (blocks.includes(user.id)) return [profileAction('Desbloquear', 'unlock', run('unblock'))];
+    if (relations.blocks.includes(user.id)) return [profileAction('Desbloquear', 'unlock', run('unblock'))];
     const options = [];
     if (relation?.status === 'accepted') {
       options.push(

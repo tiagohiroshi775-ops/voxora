@@ -22,7 +22,7 @@ const twoFactorKey=()=>{const value=process.env.VOXORA_TOTP_KEY||'';if(!/^[a-f0-
 const pendingTotp=new Map();setInterval(()=>{for(const [uid,p] of pendingTotp)if(p.exp<Date.now())pendingTotp.delete(uid);},60000).unref();
 function requireSecond(u,code){if(!u.totp)return;const value=typeof code==='string'?code.trim():'';const recovery=crypto.createHash('sha256').update(value.toUpperCase()).digest('hex');const idx=(u.totp.recovery||[]).indexOf(recovery);if(idx>=0){u.totp.recovery.splice(idx,1);return;}const step=totp.verify(totp.unseal(u.totp.secret,twoFactorKey()),value,{lastStep:u.totp.lastStep});if(step===null)fail(401,'Código de autenticação inválido ou já utilizado.');u.totp.lastStep=step;}
 async function requirePassword(u,pass){if(typeof pass!=='string'||!pass||pass.length>128||!crypto.timingSafeEqual(await scryptPassword(pass,u.salt,64),Buffer.from(u.digest,'hex')))fail(401,'Senha atual incorreta.');}
-function revokeOthers(uid,key){for(const k of Object.keys(db.sessions))if(k!==key&&db.sessions[k].user===uid)delete db.sessions[k];for(const c of [...online.values()])if(c.uid===uid&&c.session!==key){remove(c);c.res.end();}}
+function revokeOthers(uid,key){for(const k of Object.keys(db.sessions))if(k!==key&&db.sessions[k].user===uid)delete db.sessions[k];activeCallOwner(uid);for(const c of [...online.values()])if(c.uid===uid&&c.session!==key){remove(c);c.res.end();}}
 const { promisify } = require('node:util');
 const scrypt = promisify(crypto.scrypt);
 const ROOT = path.join(__dirname,'public');
@@ -82,6 +82,11 @@ const online = new Map();
 // Keep the current call owner when its event stream reconnects.
 const callOwners = new Map();
 const displacedCallMessage = 'A chamada foi transferida para outro dispositivo.';
+function activeCallOwner(uid) {
+  const owner = callOwners.get(uid);
+  if (!owner || db.sessions[owner.session]?.exp > Date.now()) return owner;
+  callOwners.delete(uid);
+}
 function ownsCall(owner, client, call) {
   return owner?.id===client.id && owner.session===client.session && owner.call===call;
 }
@@ -329,8 +334,8 @@ const server=http.createServer({headersTimeout:10_000, requestTimeout:20_000,
         notifySocial(db.users.map(user=>user.id),'social-refresh',{});
         res.setHeader('Set-Cookie','voxora=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0');return json(res,200,{ok:true});
       }
-      case '/api/revoke-other-sessions': {limit('account:'+uid,8,60000);for(const k of Object.keys(db.sessions))if(k!==s.key&&db.sessions[k].user===uid)delete db.sessions[k];for(const c of [...online.values()])if(c.uid===uid&&c.session!==s.key){remove(c);c.res.end();}await save();break;}
-      case '/api/logout':delete db.sessions[s.key];await save();for(const c of [...online.values()])if(c.session===s.key){remove(c);c.res.end();}res.setHeader('Set-Cookie','voxora=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0');return json(res,200,{ok:true});
+      case '/api/revoke-other-sessions': {limit('account:'+uid,8,60000);revokeOthers(uid,s.key);await save();break;}
+      case '/api/logout':delete db.sessions[s.key];activeCallOwner(uid);await save();for(const c of [...online.values()])if(c.session===s.key){remove(c);c.res.end();}res.setHeader('Set-Cookie','voxora=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0');return json(res,200,{ok:true});
       case '/api/groups': {const name=clean(b.name,40);if(name.length<2)fail(400,'Nome do grupo muito curto.');if(db.groups.filter(g=>g.owner===uid).length>=30)fail(400,'Limite de grupos atingido.');const g={id:id(),name,owner:uid,code:code(),members:[uid],channels:[channel('geral','text',uid),channel('Cinema','voice',uid),channel('Resenha','voice',uid)]};db.groups.push(g);await save();result={group:g.id};break;}
       case '/api/invite': {limit('invite:'+uid,12,60000);const val=clean(b.code,32).toUpperCase();const g=db.groups.find(x=>x.code===val||x.channels.some(c=>c.code===val));if(!g)fail(404,'Código de convite inválido.');const c=g.channels.find(x=>x.code===val);if(!member(g,uid))g.members.push(uid);if(!g.owner){g.owner=uid;for(const ch of g.channels)if(!ch.owner)ch.owner=uid;}if(c&&!c.allowed.includes(uid))c.allowed.push(uid);await save();result={group:g.id,channel:c?.id};break;}
       case '/api/channels': {const g=findGroup(b.group,uid);const name=clean(b.name,40);if(name.length<2)fail(400,'Nome do canal muito curto.');if(g.channels.length>=50)fail(400,'Limite de canais atingido.');const c=channel(name,b.type==='text'?'text':'voice',uid,!!b.private);g.channels.push(c);await save();result={channel:c.id};break;}
@@ -338,8 +343,7 @@ const server=http.createServer({headersTimeout:10_000, requestTimeout:20_000,
       case '/api/voice': {
         const client=online.get(b.client);
         if(!client||client.uid!==uid||client.session!==s.key)fail(409,'Conexão em tempo real indisponível.');
-        const stored=callOwners.get(uid);
-        const owner=stored&&db.sessions[stored.session]?.exp>Date.now()?stored:null;
+        const owner=activeCallOwner(uid);
         if(!b.channel){
           if(ownsCall(owner,client,b.call)){callOwners.delete(uid);resetCall(client);}
           break;

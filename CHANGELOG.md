@@ -12,4 +12,4 @@
 ### Atualização
 
 - A atualização mantém o formato dos dados da versão anterior. A posse da chamada é controlada no servidor e mantida durante reconexões da mesma sessão de mídia. Se a aplicação pedir uma atualização para entrar na chamada, recarregue a página.
-- A PWA usa os recursos web versionados. A instalação do Windows é validada no CI com um instalador de revisão sem assinatura. O atualizador automático continua restrito a versões estáveis e assinadas pelo publicador configurado.
+- A PWA usa os recursos web versionados. A instalação do Windows é validada no CI com um instalador de revisão sem assinatura. O atualizador agora valida o nome do publicador no arquivo de configuração e aceita apenas versões estáveis assinadas pelo publicador configurado.

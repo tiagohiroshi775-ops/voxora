@@ -221,6 +221,7 @@ function connect(){
   notifyMessage(id,socialInterface.isViewingConversation(conversation));
  });
  source.addEventListener('call-invite',e=>{if(es===source&&ready)showIncoming(JSON.parse(e.data));});
+ source.addEventListener('call-displaced',()=>{if(es!==source||!voice)return;cleanupVoice();render();toast('A chamada foi transferida para outro dispositivo.',true);});
  source.addEventListener('signal',e=>{if(es===source&&ready)receive(JSON.parse(e.data));});
  source.onerror=()=>{
   if(es!==source)return;
@@ -256,14 +257,14 @@ function resumeCall(){
  const valid=()=>voice===target&&reconnecting&&ready&&reconnectEpoch===epoch;
  resumeInFlight=(async()=>{
   try{
-   const r=await api('voice',{group:target.group,channel:target.channel,client,muted});
+   const r=await api('voice',{group:target.group,channel:target.channel,client,muted,resume:true});
    if(!valid())return;
    const s=await api('status',{client,muted,screen:!!screen,camera:!!camera});
    if(!valid())return;
    reconnecting=false;applyMicGate();for(const t of [...(screen?.getTracks()||[]),...(camera?.getTracks()||[])])t.enabled=true;
    setState(s.state||r.state);updateCallSoundRoster(s.state||r.state);for(const [id,p] of peers)applyRemoteVolume(p,id);
    if(voice===target){playEffect('join');toast('Conexão recuperada. Você voltou à chamada.');}
-  }catch(e){if(!valid())return;if([400,401,403,404].includes(e.status)||(e.status===409&&/cheio/i.test(e.message))){cleanupVoice();render();toast('Não foi possível voltar à chamada: '+e.message,true);}}
+  }catch(e){if(!valid())return;if([400,401,403,404].includes(e.status)||(e.status===409&&/cheio|outro dispositivo|chamada encerrada/i.test(e.message))){cleanupVoice();render();toast('Não foi possível voltar à chamada: '+e.message,true);}}
  })().finally(()=>{resumeInFlight=null;scheduleResume();});
 }
 window.addEventListener('offline',()=>{clearTimeout(eventRetryTimer);eventRetryTimer=null;if(es){es.close();es=null;}connectionLost();});

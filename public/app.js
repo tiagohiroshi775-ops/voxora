@@ -1,6 +1,7 @@
 'use strict';
 const $=id=>document.getElementById(id);const el=(tag,cls,txt)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(txt!==undefined)e.textContent=txt;return e;};const button=(cls,txt,fn,title)=>{const e=el('button',cls,txt);e.type='button';e.onclick=fn;if(title)e.title=title;return e;};
-let state=null,gid=null,cid=null,voice=null,es=null,ready=false,client=crypto.randomUUID?.()||Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join(''),mic=null,screen=null,muted=false,deaf=false,register=false,ice={iceServers:[]},joining=false,toastTimer,modalAction;const peers=new Map(),remote=new Map();
+const newConnectionId=()=>crypto.randomUUID?.()||Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');
+let state=null,gid=null,cid=null,voice=null,es=null,ready=false,client=newConnectionId(),mic=null,screen=null,muted=false,deaf=false,register=false,ice={iceServers:[]},joining=false,toastTimer,modalAction;const peers=new Map(),remote=new Map();
 
 const qualityProfiles={auto:[1080,60,4000000],144:[144,24,160000],240:[240,24,300000],360:[360,30,650000],480:[480,30,1100000],720:[720,60,2500000],1080:[1080,60,5000000],1440:[1440,60,8500000],2160:[2160,30,14000000]};
 let camera=null,cameraPending=false,screenPending=false,micRecovery=null,remoteAudioContext=null;
@@ -9,6 +10,7 @@ const watchQuality=new Map(),watchFps=new Map(),qualityFeedback=new Map(),person
 const fpsOptions=['auto','30','60','90','120','144'];
 let iceConfigRequest;
 let reconnecting=false,reconnectEpoch=0,reconnectTimer=null,resumeInFlight=null,leaveInFlight=null;
+let lastCall=null;
 let eventRetryTimer=null,eventRetryDelay=1000;
 let effectContext;
 function playEffect(kind,delay=0){
@@ -25,10 +27,25 @@ function playEffect(kind,delay=0){
 }
 function volumeKey(id,userId){return state?.me?.id+':'+(userId||voiceRoom()?.participants.find(x=>x.id===id)?.user||id);}
 function userVolume(id,userId){return Math.max(0,Math.min(100,personVolumes.get(volumeKey(id,userId))??100));}
+const locallyMutedParticipants=new Set();
+// Use a Web Audio gain when the browser exposes a read-only element volume.
+const nativeAudioVolume=(()=>{
+ const audio=el('audio');
+ try{audio.volume=.5;return audio.volume===.5;}catch{return false;}
+})();
 function applyRemoteVolume(p,id){
- for(const [index,{a}] of p.audioOutput.entries()){
-  a.muted=deaf||reconnecting||(index===1&&!watchedScreen.has(id));
-  a.volume=(index===1?(streamVolumes.get(volumeKey(id))??100):userVolume(id))/100;
+ const key=volumeKey(id);
+ for(const [index,{a,gain}] of p.audioOutput.entries()){
+  const isStream=index===1;
+  const silent=deaf||reconnecting||locallyMutedParticipants.has(key)||(isStream&&!watchedScreen.has(id));
+  const level=(isStream?(streamVolumes.get(key)??100):userVolume(id))/100;
+  if(gain){
+   a.muted=true;
+   gain.gain.setTargetAtTime(silent?0:level,gain.context.currentTime,.025);
+  }else{
+   a.muted=silent;
+   if(nativeAudioVolume)a.volume=level;
+  }
  }
 }
 function playRemoteAudio(entry){
@@ -66,6 +83,40 @@ function addVolumeControl(card,p,userId=p.user){
  wrap.dataset.volumeKey=key;slider.type='range';slider.min='0';slider.max='100';slider.step='1';slider.value=String(userVolume(p.id,userId));slider.setAttribute('aria-label','Volume de '+p.name);
  slider.oninput=()=>{const value=Number(slider.value);personVolumes.set(key,value);for(const node of document.querySelectorAll('.participant-volume'))if(node.dataset.volumeKey===key){node.querySelector('input').value=String(value);node.querySelector('output').textContent=value+'%';}for(const [id,peer] of peers)if(volumeKey(id)===key)applyRemoteVolume(peer,id);};
  wrap.append(label,slider,out);card.append(wrap);
+}
+function paintParticipantMute(control){
+ const silent=locallyMutedParticipants.has(control.dataset.volumeKey);
+ control.setAttribute('aria-pressed',String(silent));
+ control.title=silent?'Silenciado neste dispositivo · voltar a ouvir':control.getAttribute('aria-label');
+ control.replaceChildren(iconSvg(silent?'volumeOff':'volume'));
+ if(!control.classList.contains('icon-only'))control.append(el('span','',silent?'Voltar a ouvir':'Silenciar localmente'));
+}
+function participantMuteControl(p,userId=p.user,iconOnly=false){
+ const key=volumeKey(p.id,userId);
+ const control=button('secondary participant-local-mute'+(iconOnly?' icon-only':''),'',()=>{
+  if(locallyMutedParticipants.has(key))locallyMutedParticipants.delete(key);
+  else locallyMutedParticipants.add(key);
+  for(const [id,peer] of peers)if(volumeKey(id)===key)applyRemoteVolume(peer,id);
+  for(const item of document.querySelectorAll('.participant-local-mute')){
+   if(item.dataset.volumeKey===key)paintParticipantMute(item);
+  }
+ });
+ control.dataset.volumeKey=key;
+ control.setAttribute('aria-label','Silenciar áudio de '+p.name);
+ paintParticipantMute(control);
+ return control;
+}
+function addParticipantAudioControls(host,p,userId=p.user){
+ const controls=el('div','participant-audio-controls');
+ addVolumeControl(controls,p,userId);
+ controls.append(participantMuteControl(p,userId));
+ host.append(controls);
+}
+function disconnectRemoteAudio(entry){
+ entry.source?.disconnect();
+ entry.speechAnalyser?.disconnect();
+ entry.gain?.disconnect();
+ entry.source=entry.speechAnalyser=entry.gain=null;
 }
 async function applyVideoQuality(p){
  const sender=p.pc.getTransceivers()[1]?.sender,track=sender?.track;
@@ -106,16 +157,16 @@ function addStreamVolumeControl(header,p){
 function addQualityControl(host,card,video,id){
  const controls=el('div','stream-player-controls'),menu=el('div','stream-quality'),select=el('select'),fpsSelect=el('select'),info=el('small','stream-quality-info');
  controls.dataset.peer=id;menu.hidden=true;
- const play=button('stream-player-button','Ⅱ',()=>{
+ const play=button('stream-player-button','',()=>{
   video.dataset.userPaused=String(!video.paused);
   if(video.paused)video.play().catch(()=>{});
   else video.pause();
  },'Pausar transmissão');
- const syncPlay=()=>{play.textContent=video.paused?'▶':'Ⅱ';play.setAttribute('aria-label',video.paused?'Reproduzir transmissão':'Pausar transmissão');play.title=play.getAttribute('aria-label');};
+ const syncPlay=()=>{setIcon(play,video.paused?'play':'pause');play.setAttribute('aria-label',video.paused?'Reproduzir transmissão':'Pausar transmissão');play.title=play.getAttribute('aria-label');};
  video.addEventListener('play',syncPlay);video.addEventListener('pause',syncPlay);syncPlay();
- const full=button('stream-player-button','',()=>toggleStreamFullscreen(card),'Tela cheia');full.append(fullscreenGlyph());full.setAttribute('aria-label',host.classList.contains('stream-viewer')?'Alternar tela cheia':'Expandir transmissão');
- const more=button('stream-player-button stream-player-more','⋮',()=>{menu.hidden=!menu.hidden;more.setAttribute('aria-expanded',String(!menu.hidden));},'Configurações da transmissão');
- more.setAttribute('aria-label','Configurações da transmissão');more.setAttribute('aria-expanded','false');
+ const full=buttonWithIcon('stream-player-button',host.classList.contains('stream-viewer')?'minimize':'maximize',host.classList.contains('stream-viewer')?'Alternar tela cheia':'Expandir transmissão',()=>toggleStreamFullscreen(card));
+ const more=buttonWithIcon('stream-player-button stream-player-more','more','Configurações da transmissão',()=>{menu.hidden=!menu.hidden;more.setAttribute('aria-expanded',String(!menu.hidden));});
+ more.setAttribute('aria-expanded','false');
  for(const key of ['auto','144','240','360','480','720','1080','1440','2160']){const opt=el('option','',key==='auto'?'Automática':key==='2160'?'4K · 2160p':key+'p');opt.value=key;select.append(opt);}
  for(const key of fpsOptions){const opt=el('option','',key==='auto'?'Automático':key+' FPS');opt.value=key;fpsSelect.append(opt);}
  select.value=watchQuality.get(id)||'auto';fpsSelect.value=watchFps.get(id)||'auto';
@@ -189,7 +240,7 @@ setInterval(()=>{
 function refreshQualityInfo(id){for(const controls of document.querySelectorAll('.stream-player-controls')){if(controls.dataset.peer!==id)continue;controls.querySelector('select[aria-label="Qualidade da transmissão"]').value=watchQuality.get(id)||'auto';controls.querySelector('select[aria-label="Taxa de quadros da transmissão"]').value=watchFps.get(id)||'auto';const video=controls.parentElement.querySelector('video');if(video)reportQuality(id,video,controls);}}
 
 const group=()=>state?.groups.find(g=>g.id===gid);const room=()=>group()?.channels.find(c=>c.id===cid);const voiceRoom=()=>state?.groups.find(g=>g.id===voice?.group)?.channels.find(c=>c.id===voice?.channel);const initials=n=>n.trim().split(/\s+/).slice(0,2).map(s=>s[0]?.toUpperCase()).join('');const avatar=(n,small=false,online=false,photo=null)=>{const a=el('div','avatar'+(small?' mini':'')+(online?' online':''),initials(n));let h=0;for(const c of n)h=(h*31+c.charCodeAt(0))%360;a.style.background=`hsl(${h} 36% 39%)`;if(photo)paintAvatar(a,n,photo);return a;};
-async function api(path,data){const r=await fetch('/api/'+path,data===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const o=await r.json();if(!r.ok)throw Object.assign(Error(o.error||'Falha na requisição.'),{status:r.status});return o;}
+async function api(path,data){const r=await fetch('/api/'+path,data===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const o=await r.json();if(!r.ok)throw Object.assign(Error(o.error||'Falha na requisição.'),{status:r.status,code:o.code});return o;}
 function toast(t,bad=false){$('toast').textContent=t;$('toast').className='toast'+(bad?' bad':'');$('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').hidden=true,4500);}const safe=fn=>async(...args)=>{try{return await fn(...args)}catch(e){toast(e.message||String(e),true);}};
 function setState(s){if(!s?.me)return;state=s;if(gid&&!group()){gid=null;cid=null;}if(cid&&!room())cid=group()?.channels[0]?.id||null;if(voice&&!reconnecting&&(!voiceRoom()||!voiceRoom().participants.some(p=>p.id===client))&&!joining){cleanupVoice();toast('A chamada foi desconectada.',true);}render();if(!reconnecting)syncPeers();}
 // Ordered realtime snapshots, not possibly out-of-order HTTP responses, drive participant sounds.
@@ -221,7 +272,9 @@ function connect(){
   notifyMessage(id,socialInterface.isViewingConversation(conversation));
  });
  source.addEventListener('call-invite',e=>{if(es===source&&ready)showIncoming(JSON.parse(e.data));});
- source.addEventListener('call-displaced',()=>{if(es!==source||!voice)return;cleanupVoice();render();toast('A chamada foi transferida para outro dispositivo.',true);});
+ source.addEventListener('call-displaced',e=>{
+  if(es===source)showCallDisplaced(JSON.parse(e.data).call);
+ });
  source.addEventListener('signal',e=>{if(es===source&&ready)receive(JSON.parse(e.data));});
  source.onerror=()=>{
   if(es!==source)return;
@@ -246,25 +299,37 @@ function connectionLost(){
  if(!voice)return;
  const first=!reconnecting;reconnecting=true;reconnectEpoch++;clearTimeout(reconnectTimer);reconnectTimer=null;
  applyMicGate();for(const t of [...(screen?.getTracks()||[]),...(camera?.getTracks()||[])])t.enabled=false;
- for(const [id,p] of peers){for(const entry of p.audioOutput||[]){entry.a.muted=true;entry.source?.disconnect();entry.speechAnalyser?.disconnect();}clearTimeout(p.restartTimer);p.pc.close();}
+ for(const p of peers.values()){for(const entry of p.audioOutput||[]){entry.a.muted=true;disconnectRemoteAudio(entry);}clearTimeout(p.restartTimer);p.pc.close();}
  peers.clear();remote.clear();actualFps.clear();$('remote-audio').replaceChildren();render();
  if(first)toast('Conexão perdida. Reconectando automaticamente à chamada…',true);
 }
-function scheduleResume(){clearTimeout(reconnectTimer);if(voice&&reconnecting&&ready)reconnectTimer=setTimeout(resumeCall,1500);}
+function showCallDisplaced(call){
+ if(!call||call!==(voice?.call||lastCall))return;
+ lastCall=null;
+ if(voice)cleanupVoice();
+ render();toast('A chamada foi transferida para outro dispositivo.',true);
+}
+function scheduleResume(){clearTimeout(reconnectTimer);if(voice&&reconnecting&&ready&&!joining)reconnectTimer=setTimeout(resumeCall,1500);}
 function resumeCall(){
- if(!voice||!reconnecting||!ready||resumeInFlight)return;
+ if(!voice||!reconnecting||!ready||joining||resumeInFlight)return;
  const target=voice,epoch=reconnectEpoch;
  const valid=()=>voice===target&&reconnecting&&ready&&reconnectEpoch===epoch;
  resumeInFlight=(async()=>{
   try{
-   const r=await api('voice',{group:target.group,channel:target.channel,client,muted,resume:true});
+   const r=await api('voice',{group:target.group,channel:target.channel,client,muted,call:target.call,resume:true});
    if(!valid())return;
-   const s=await api('status',{client,muted,screen:!!screen,camera:!!camera});
+   const s=await api('status',{client,call:target.call,muted,screen:!!screen,camera:!!camera});
    if(!valid())return;
    reconnecting=false;applyMicGate();for(const t of [...(screen?.getTracks()||[]),...(camera?.getTracks()||[])])t.enabled=true;
    setState(s.state||r.state);updateCallSoundRoster(s.state||r.state);for(const [id,p] of peers)applyRemoteVolume(p,id);
    if(voice===target){playEffect('join');toast('Conexão recuperada. Você voltou à chamada.');}
-  }catch(e){if(!valid())return;if([400,401,403,404].includes(e.status)||(e.status===409&&/cheio|outro dispositivo|chamada encerrada/i.test(e.message))){cleanupVoice();render();toast('Não foi possível voltar à chamada: '+e.message,true);}}
+  }catch(e){
+   if(!valid())return;
+   if(e.code==='CALL_DISPLACED'){showCallDisplaced(target.call);return;}
+   if(e.code==='CALL_ENDED'||[400,401,403,404].includes(e.status)||(e.status===409&&/cheio/i.test(e.message))){
+    cleanupVoice();render();toast('Não foi possível voltar à chamada: '+e.message,true);
+   }
+  }
  })().finally(()=>{resumeInFlight=null;scheduleResume();});
 }
 window.addEventListener('offline',()=>{clearTimeout(eventRetryTimer);eventRetryTimer=null;if(es){es.close();es=null;}connectionLost();});
@@ -296,7 +361,12 @@ $('add-group').onclick=createGroup;$('join-group').onclick=()=>joinGroup();$('ho
 $('mobile-menu').onclick=()=>{
  const open=$('app').classList.toggle('show-sidebar');
  syncPanelControls();
- if(open)$('channels').querySelector('button')?.focus();
+ if(open)$('mobile-menu-close').focus();
+};
+$('mobile-menu-close').onclick=()=>{
+ $('app').classList.remove('show-sidebar');
+ syncPanelControls();
+ $('mobile-menu').focus();
 };
 $('members-toggle').onclick=()=>{
  $('app').classList.toggle(innerWidth<=1100?'show-members':'hide-members');
@@ -316,10 +386,10 @@ document.addEventListener('keydown',event=>{
  syncPanelControls();
 });$('logout').onclick=()=>{$('profile-menu').open=false;modal('Sair da conta?','Você poderá entrar novamente quando quiser. Seus grupos e mensagens continuarão salvos.',[],'Sair da conta',async()=>{await api('logout',{});es?.close();cleanupVoice();state=null;location.reload();});};document.addEventListener('click',e=>{if(!$('profile-menu').contains(e.target))$('profile-menu').open=false;});document.addEventListener('keydown',e=>{if(e.key==='Escape')$('profile-menu').open=false;});
 function refreshRegion(node,key,fn){const sig=JSON.stringify(key);if(node.dataset.renderSig===sig)return;node.dataset.renderSig=sig;fn();}
-function render(){if(!state)return;$('members-toggle').hidden=false;const g=group(),c=room();refreshRegion($('groups'),[gid,state.groups.map(x=>[x.id,x.name,x.artwork,x.channels.some(c=>c.participants.length)])],()=>{$('groups').replaceChildren(...state.groups.map(x=>{const b=button('group-button'+(x.id===gid?' active':''),initials(x.name),()=>selectGroup(x.id),x.name);const image=socialInterface.artworkImage(x,'icon');if(image)b.replaceChildren(image);const active=x.channels.some(c=>c.participants.length);b.classList.toggle('vox-server-live',active);b.setAttribute('aria-label',x.name+(active?' · chamada em andamento':''));if(x.id===gid)b.setAttribute('aria-current','page');return b;}));});socialInterface.serverArtwork(g);$('group-name').textContent=g?.name||'Início';$('sidebar-invite').hidden=!g;$('top-invite').hidden=!g;$('my-name').textContent=state.me.name;refreshRegion($('my-avatar'),[state.me.name,state.me.avatar],()=>paintAvatar($('my-avatar'),state.me.name,state.me.avatar));refreshRegion($('channels'),[gid,cid,state.me.id,g?.channels.map(ch=>[ch.id,ch.name,ch.type,ch.private,ch.participants]),g?null:state.groups.map(x=>[x.id,x.name])],()=>{$('channels').replaceChildren();if(g){for(const type of ['text','voice']){const head=el('div','channel-section');head.append(el('span','',type==='text'?'CANAIS DE TEXTO':'CANAIS DE VOZ'),button('icon-button','+',()=>createChannel(type),'Criar canal'));$('channels').append(head);for(const ch of g.channels.filter(x=>x.type===type)){const b=button('channel'+(ch.id===cid?' active':''),'',()=>selectChannel(ch.id));const symbol=el('span','channel-symbol');symbol.append(iconSvg(type==='text'?'hash':'volume'));b.append(symbol,el('span','ch-name',ch.name));if(ch.private)b.append(el('span','channel-lock','🔒'));$('channels').append(b);if(ch.participants.length){const list=el('div','channel-participants');for(const p of ch.participants){const line=button('mini-person member-profile','',()=>showMember({...p,id:p.user,online:true}));line.dataset.voicePeer=p.id;bindMemberVolume(line,{...p,id:p.user,online:true});line.append(avatar(p.name,true,false,p.avatar),el('span','',p.name+(p.muted?' · 🔇':'')+(p.screen?' · AO VIVO':'')));list.append(line);}$('channels').append(list);}}}}else {const head=el('div','channel-section');head.append(el('span','','MEUS GRUPOS'));$('channels').append(head);for(const x of state.groups){const b=button('channel home-group','',()=>selectGroup(x.id));b.append(avatar(x.name,true),el('span','ch-name',x.name));$('channels').append(b);}if(!state.groups.length)$('channels').append(el('p','empty','Crie um grupo ou entre com um convite para começar.'));}});$('channel-icon').replaceChildren(iconSvg(c?(c.type==='text'?'hash':'volume'):'home'));$('channel-name').textContent=c?.name||'Início';$('channel-sub').textContent=c?(c.type==='voice'?`${c.participants.length} participante(s) · canal de voz`:'Canal de texto'):'Seu universo de conexões';$('room-invite').hidden=!c?.code;$('member-count').textContent=g?.members.length||0;refreshRegion($('member-list'),[gid,state.me.id,g?.members],()=>{$('member-list').replaceChildren();if(g)for(const online of [true,false]){const members=g.members.filter(m=>m.online===online);$('member-list').append(el('h3','',`${online?'ONLINE':'OFFLINE'} — ${members.length}`));for(const m of members){const row=button('member member-profile'+(online?'':' offline'),'',()=>showMember(m));bindMemberVolume(row,m);row.append(avatar(m.name,false,online,m.avatar),el('span','',m.name+(m.id===state.me.id?' (você)':'')));$('member-list').append(row);}}});renderDock();if(settingsPage){$('channel-name').textContent='Configurações';$('channel-sub').textContent='Personalize sua experiência';$('channel-icon').textContent='⚙';$('room-invite').hidden=true;$('top-invite').hidden=true;renderSettings();}else if(!socialInterface.render()) renderContent(c,g);else viewKey='social';if(settingsPage)socialInterface.render();syncPanelControls();syncStreamViewer();}
+function render(){if(!state)return;$('members-toggle').hidden=false;const g=group(),c=room();refreshRegion($('groups'),[gid,state.groups.map(x=>[x.id,x.name,x.artwork,x.channels.some(c=>c.participants.length)])],()=>{$('groups').replaceChildren(...state.groups.map(x=>{const b=button('group-button'+(x.id===gid?' active':''),initials(x.name),()=>selectGroup(x.id),x.name);const image=socialInterface.artworkImage(x,'icon');if(image)b.replaceChildren(image);const active=x.channels.some(c=>c.participants.length);b.classList.toggle('vox-server-live',active);b.setAttribute('aria-label',x.name+(active?' · chamada em andamento':''));if(x.id===gid)b.setAttribute('aria-current','page');return b;}));});socialInterface.serverArtwork(g);$('group-name').textContent=g?.name||'Início';$('sidebar-invite').hidden=!g;$('top-invite').hidden=!g;$('my-name').textContent=state.me.name;refreshRegion($('my-avatar'),[state.me.name,state.me.avatar],()=>paintAvatar($('my-avatar'),state.me.name,state.me.avatar));refreshRegion($('channels'),[gid,cid,state.me.id,g?.channels.map(ch=>[ch.id,ch.name,ch.type,ch.private,ch.participants]),g?null:state.groups.map(x=>[x.id,x.name])],()=>{$('channels').replaceChildren();if(g){for(const type of ['text','voice']){const head=el('div','channel-section');head.append(el('span','',type==='text'?'CANAIS DE TEXTO':'CANAIS DE VOZ'),buttonWithIcon('icon-button','plus','Criar canal',()=>createChannel(type)));$('channels').append(head);for(const ch of g.channels.filter(x=>x.type===type)){const b=button('channel'+(ch.id===cid?' active':''),'',()=>selectChannel(ch.id));const symbol=el('span','channel-symbol');symbol.append(iconSvg(type==='text'?'hash':'volume'));b.append(symbol,el('span','ch-name',ch.name));if(ch.private){const lock=iconSvg('lock');lock.classList.add('channel-lock');b.append(lock);b.setAttribute('aria-description','Canal privado');}$('channels').append(b);if(ch.participants.length){const list=el('div','channel-participants');for(const p of ch.participants){const line=bindUserContext(button('mini-person member-profile','',null),{...p,id:p.user,online:true});line.dataset.voicePeer=p.id;line.append(avatar(p.name,true,false,p.avatar),el('span','',p.name+(p.screen?' · AO VIVO':'')));if(p.muted){line.append(iconSvg('micOff'));line.setAttribute('aria-description','Microfone desligado');}list.append(line);}$('channels').append(list);}}}}else {const head=el('div','channel-section');head.append(el('span','','MEUS GRUPOS'));$('channels').append(head);for(const x of state.groups){const b=button('channel home-group','',()=>selectGroup(x.id));b.append(avatar(x.name,true),el('span','ch-name',x.name));$('channels').append(b);}if(!state.groups.length)$('channels').append(el('p','empty','Crie um grupo ou entre com um convite para começar.'));}});$('channel-icon').replaceChildren(iconSvg(c?(c.type==='text'?'hash':'volume'):'home'));$('channel-name').textContent=c?.name||'Início';$('channel-sub').textContent=c?(c.type==='voice'?`${c.participants.length} participante(s) · canal de voz`:'Canal de texto'):'Seu universo de conexões';$('room-invite').hidden=!c?.code;$('member-count').textContent=g?.members.length||0;refreshRegion($('member-list'),[gid,state.me.id,g?.members],()=>{$('member-list').replaceChildren();if(g)for(const online of [true,false]){const members=g.members.filter(m=>m.online===online);$('member-list').append(el('h3','',`${online?'ONLINE':'OFFLINE'} — ${members.length}`));for(const m of members){const row=bindUserContext(button('member member-profile'+(online?'':' offline'),'',null),m);row.append(avatar(m.name,false,online,m.avatar),el('span','',m.name+(m.id===state.me.id?' (você)':'')));$('member-list').append(row);}}});renderDock();if(settingsPage){$('channel-name').textContent='Configurações';$('channel-sub').textContent='Personalize sua experiência';$('channel-icon').replaceChildren(iconSvg('settings'));$('room-invite').hidden=true;$('top-invite').hidden=true;renderSettings();}else if(!socialInterface.render()) renderContent(c,g);else viewKey='social';if(settingsPage)socialInterface.render();syncPanelControls();syncStreamViewer();}
 let viewKey='',chatCount=-1;
 function renderContent(c,g){const content=$('content'),key=c?.id||'home';const changed=key!==viewKey;if(changed){viewKey=key;chatCount=-1;content.replaceChildren();}if(!c){const homeSignature=JSON.stringify(state.groups.map(x=>[x.id,x.name,x.members.length]));if(!changed&&content.childNodes.length&&content.dataset.homeSignature===homeSignature)return;content.dataset.homeSignature=homeSignature;const wrap=el('div','welcome');wrap.append(el('div','eyebrow','O SEU ESPAÇO COMEÇA AQUI'),el('h1','',`Olá, ${state.me.name.split(' ')[0]}.`),el('p','','Reúna seus amigos em um grupo. Entre em uma sala de voz, converse e compartilhe sua tela sem complicação.'));const grid=el('div','welcome-grid');for(const [ico,title,desc,fn] of [['+','Criar um grupo','Monte um espaço para sua galera.',createGroup],['↗','Entrar em um grupo','Cole um link ou código de convite.',()=>joinGroup()]]){const b=button('welcome-card','',fn);b.append(el('span','tile-icon',ico),el('b','',title),el('small','',desc));grid.append(b);}wrap.append(grid);if(state.groups.length){const title=el('h2','home-title','Meus grupos');const list=el('div','saved-groups');for(const x of state.groups){const b=button('saved-group','',()=>selectGroup(x.id));const info=el('div','saved-info');info.append(el('strong','',x.name),el('small','',`${x.members.length} membro(s)`));b.append(avatar(x.name),info,el('span','saved-arrow','→'));list.append(b);}wrap.append(title,list);}content.replaceChildren(wrap);return;}
-if(c.type==='text'){const messages=c.messages||[],profiles=JSON.stringify(g.members.map(m=>[m.id,m.name,m.avatar]));if(!changed&&chatCount===messages.length&&content.dataset.last===messages.at(-1)?.id&&content.dataset.profiles===profiles)return;content.dataset.profiles=profiles;const draft=changed?'':content.querySelector('.composer input:not([type=file])')?.value||'';const focused=document.activeElement===content.querySelector('.composer input:not([type=file])');const atBottom=content.scrollHeight-content.scrollTop-content.clientHeight<100;chatCount=messages.length;content.dataset.last=messages.at(-1)?.id||'';const chat=el('div','chat');const head=el('div','chat-heading');head.append(el('div','eyebrow','INÍCIO DO CANAL'),el('h2','',`# ${c.name}`),el('p','','Este é o começo da conversa. Mande a primeira mensagem!'));chat.append(head);for(const m of messages){const row=el('article','message'),body=el('div','message-body'),meta=el('div');const author=g.members.find(u=>u.id===m.user);const name=author?button('message-profile-name',author.name,()=>showMember(author),'Abrir perfil de '+author.name):el('strong','',m.name);meta.append(name,el('time','',new Date(m.time).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'})));body.append(meta);if(m.text)body.append(el('p','',m.text));const attachment=socialInterface.attachmentView(m.attachment);if(attachment)body.append(attachment);const photo=avatar(author?.name||m.name,false,false,author?.avatar);if(author){const profile=button('message-profile-avatar','',()=>showMember(author),'Abrir perfil de '+author.name);profile.setAttribute('aria-label','Abrir perfil de '+author.name);profile.append(photo);row.append(profile,body);}else row.append(photo,body);chat.append(row);}const form=el('form','composer'),input=el('input');input.placeholder=`Mensagem em #${c.name}`;input.setAttribute('aria-label',input.placeholder);input.maxLength=2000;input.value=draft;const send=el('button','primary','Enviar');form.append(input,send);form.onsubmit=safe(async e=>{e.preventDefault();if(!input.value.trim())return;const text=input.value;input.value='';try{const r=await api('message',{group:g.id,channel:c.id,text});setState(r.state);}catch(e){input.value=text;throw e;}});socialInterface.attachComposer(form,async image=>{const query=new URLSearchParams({group:g.id,channel:c.id});await socialInterface.upload('channel-image?'+query,image);},chat);chat.append(form);content.replaceChildren(chat);if(changed||atBottom)content.scrollTop=content.scrollHeight;if(focused)input.focus();return;}
+if(c.type==='text'){const messages=c.messages||[],profiles=JSON.stringify(g.members.map(m=>[m.id,m.name,m.avatar]));if(!changed&&chatCount===messages.length&&content.dataset.last===messages.at(-1)?.id&&content.dataset.profiles===profiles)return;content.dataset.profiles=profiles;const draft=changed?'':content.querySelector('.composer input:not([type=file])')?.value||'';const focused=document.activeElement===content.querySelector('.composer input:not([type=file])');const atBottom=content.scrollHeight-content.scrollTop-content.clientHeight<100;chatCount=messages.length;content.dataset.last=messages.at(-1)?.id||'';const chat=el('div','chat');const head=el('div','chat-heading');head.append(el('div','eyebrow','INÍCIO DO CANAL'),el('h2','',`# ${c.name}`),el('p','','Este é o começo da conversa. Mande a primeira mensagem!'));chat.append(head);for(const m of messages){const row=el('article','message'),body=el('div','message-body'),meta=el('div');const author=g.members.find(u=>u.id===m.user);const name=author?bindUserContext(button('message-profile-name',author.name,null),author):el('strong','',m.name);meta.append(name,el('time','',new Date(m.time).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'})));body.append(meta);if(m.text)body.append(el('p','',m.text));const attachment=socialInterface.attachmentView(m.attachment);if(attachment)body.append(attachment);const photo=avatar(author?.name||m.name,false,false,author?.avatar);if(author){const profile=bindUserContext(button('message-profile-avatar','',null),author);profile.setAttribute('aria-label','Abrir perfil de '+author.name);profile.append(photo);row.append(profile,body);}else row.append(photo,body);chat.append(row);}const form=el('form','composer'),input=el('input');input.placeholder=`Mensagem em #${c.name}`;input.setAttribute('aria-label',input.placeholder);input.maxLength=2000;input.value=draft;const send=el('button','primary','Enviar');form.append(input,send);form.onsubmit=safe(async e=>{e.preventDefault();if(!input.value.trim())return;const text=input.value;input.value='';try{const r=await api('message',{group:g.id,channel:c.id,text});setState(r.state);}catch(e){input.value=text;throw e;}});socialInterface.attachComposer(form,async image=>{const query=new URLSearchParams({group:g.id,channel:c.id});await socialInterface.upload('channel-image?'+query,image);},chat);chat.append(form);content.replaceChildren(chat);if(changed||atBottom)content.scrollTop=content.scrollHeight;if(focused)input.focus();return;}
 renderVoice(c,g,changed);}
 let streamViewer=null;
 function closeStreamViewer(){
@@ -332,13 +402,13 @@ function closeStreamViewer(){
  if(active.button?.isConnected)active.button.focus({preventScroll:true});
 }
 function syncStreamViewer(){const active=streamViewer;if(!active)return;if(!active.source.isConnected||!active.source.srcObject){closeStreamViewer();return;}if(active.video.srcObject!==active.source.srcObject){active.video.srcObject=active.source.srcObject;active.video.play().catch(()=>{});}}
-function fullscreenGlyph(){const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('width','19');svg.setAttribute('height','19');svg.setAttribute('fill','none');svg.setAttribute('stroke','currentColor');svg.setAttribute('stroke-width','2');svg.setAttribute('stroke-linecap','round');svg.setAttribute('stroke-linejoin','round');svg.setAttribute('aria-hidden','true');const path=document.createElementNS(svg.namespaceURI,'path');path.setAttribute('d','M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6');svg.append(path);return svg;}
+function fullscreenGlyph(){return iconSvg('maximize');}
 function toggleStreamFullscreen(card){
  if(streamViewer){closeStreamViewer();return;}
  const source=card.querySelector('video');if(!source?.srcObject){toast('Aguarde a transmissão carregar.');return;}
  const root=el('section','stream-viewer');root.setAttribute('role','dialog');root.setAttribute('aria-modal','true');root.setAttribute('aria-label','Transmissão em tela cheia');
  const video=el('video');video.autoplay=true;video.playsInline=true;video.muted=true;video.srcObject=source.srcObject;
- const exit=button('stream-viewer-exit','✕',closeStreamViewer,'Sair da tela cheia (Esc)');exit.setAttribute('aria-label','Sair da tela cheia');root.append(video,exit);if(card.dataset.peer&&card.dataset.peer!==client)addQualityControl(root,card,video,card.dataset.peer);
+ const exit=buttonWithIcon('stream-viewer-exit','x','Sair da tela cheia',closeStreamViewer);exit.title='Sair da tela cheia (Esc)';root.append(video,exit);if(card.dataset.peer&&card.dataset.peer!==client)addQualityControl(root,card,video,card.dataset.peer);
  document.body.append(root);$('app').inert=true;
  const active={root,video,source,button:card.querySelector('.stream-fullscreen'),nativeHost:false,nativeFallback:false,entered:false};streamViewer=active;
  // Same viewer and controls everywhere; native window transition is delegated to Electron.
@@ -376,7 +446,11 @@ function chooseWatch(id,kind,enabled){
   }
   applyRemoteVolume(p,id);
  }
- sendWatch(id,true);render();
+ sendWatch(id,true);
+ for(const control of document.querySelectorAll('.participant-video-control')){
+  if(control.dataset.mediaPeer===id&&control.dataset.mediaKind===kind)paintParticipantVideo(control);
+ }
+ render();
 }
 async function toggleCamera(){
  if(!voice||reconnecting||cameraPending)return;
@@ -409,11 +483,145 @@ setInterval(async()=>{if(!voice||reconnecting){speakingPeers.clear();paintSpeaki
  }));}finally{speechPollBusy=false;paintSpeaking();}
 },120);
 
-// Consistent, legible stroke icons with text labels retained for accessibility.
-const uiIconPaths={link:'M10 13a4 4 0 0 0 6 .5l4-4a4 4 0 0 0-6-6l-2.2 2.2M14 11a4 4 0 0 0-6-.5l-4 4a4 4 0 0 0 6 6l2.2-2.2',enter:'M13 5h6v14h-6M4 12h10m-4-4 4 4-4 4',mic:'M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3ZM5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8',micOff:'M3 3l18 18M9 9v3a3 3 0 0 0 5 2M9 5a3 3 0 0 1 6 0v5M5 10v2a7 7 0 0 0 12 5M19 10v2M12 19v3',headphones:'M3 14v-3a9 9 0 0 1 18 0v3M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM21 14h-3a2 2 0 0 0-2 2v3a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2Z',audioOff:'M3 3l18 18M3 14v-3a9 9 0 0 1 2-6M9 3a9 9 0 0 1 12 8v3M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM21 14h-3',video:'M3 5h12a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM17 10l6-4v12l-6-4',screen:'M3 3h18v14H3ZM8 21h8M12 17v4M12 13V6m-3 3 3-3 3 3',phone:'M3 13a14 14 0 0 1 18 0l-2 5-5-2v-3a9 9 0 0 0-4 0v3l-5 2Z',settings:'M10 2h4l1 3 3 1 3 4-2 2 2 2-3 4-3 1-1 3h-4l-1-3-3-1-3-4 2-2-2-2 3-4 3-1ZM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6',users:'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8M22 21v-2a4 4 0 0 0-3-4M17 3a4 4 0 0 1 0 8',volume:'M3 9h4l5-4v14l-5-4H3ZM16 9a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12',menu:'M3 6h18M3 12h18M3 18h18',hash:'M5 9h14M5 15h14M11 3 7 21M17 3l-4 18',home:'M3 11 12 3l9 8v10h-6v-6H9v6H3Z'};
-function iconSvg(name){const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('width','20');svg.setAttribute('height','20');svg.setAttribute('fill','none');svg.setAttribute('stroke','currentColor');svg.setAttribute('stroke-width','1.8');svg.setAttribute('stroke-linecap','round');svg.setAttribute('stroke-linejoin','round');svg.setAttribute('aria-hidden','true');const path=document.createElementNS(svg.namespaceURI,'path');path.setAttribute('d',uiIconPaths[name]||uiIconPaths.home);svg.append(path);return svg;}
-function setIcon(node,name){if(!node)return;const old=node.querySelector(':scope > svg');if(old?.dataset.icon===name)return;const svg=iconSvg(name);svg.dataset.icon=name;for(const child of [...node.childNodes])if(child.nodeType===3||child===old)child.remove();node.prepend(svg);}
-function updateCallIcons(){for(const [id,name] of [['mute',muted?'micOff':'mic'],['profile-mic',muted?'micOff':'mic'],['deafen',deaf?'audioOff':'headphones'],['share','screen'],['camera','video'],['leave','phone'],['voice-settings','settings'],['profile-settings','settings'],['settings-shortcut','settings'],['members-toggle','users'],['mobile-menu','menu'],['join-group-icon','enter'],['invite','link'],['top-invite','link'],['room-invite','link']])setIcon($(id),name);$('mute').setAttribute('aria-pressed',String(muted));$('deafen').setAttribute('aria-pressed',String(deaf));$('share').setAttribute('aria-pressed',String(!!screen));$('mute').setAttribute('aria-label',muted?'Ativar microfone':'Desativar microfone');$('deafen').setAttribute('aria-label',deaf?'Ativar áudio':'Silenciar áudio');$('camera').setAttribute('aria-label',camera?'Desligar câmera':'Ativar câmera');$('share').setAttribute('aria-label',screen?'Parar transmissão':'Compartilhar tela');}
+/* Lucide Icons, https://lucide.dev/.
+ISC License
+
+Copyright (c) 2026 Lucide Icons and Contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+---
+
+Some Lucide icons are derived from Feather and use the MIT license.
+
+The MIT License (MIT)
+
+Copyright (c) 2013-present Cole Bemis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+const uiIconNodes = {
+  link: [["path",{"d":"m11 6 1.5-1.5a5 5 0 0 1 8.415 3.51A5 5 0 0 1 19.5 11.5L18 13"}],["path",{"d":"m13 18-1.5 1.5a5 5 0 0 1-8.415-3.51A5 5 0 0 1 4.5 12.5L6 11"}],["path",{"d":"m9 15 6-6"}]],
+  enter: [["path",{"d":"m10 17 5-5-5-5"}],["path",{"d":"M15 12H3"}],["path",{"d":"M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"}]],
+  mic: [["path",{"d":"M12 19v3"}],["path",{"d":"M19 10v2a7 7 0 0 1-14 0v-2"}],["rect",{"x":"9","y":"2","width":"6","height":"13","rx":"3"}]],
+  micOff: [["path",{"d":"M12 19v3"}],["path",{"d":"M15 9.34V5a3 3 0 0 0-5.68-1.33"}],["path",{"d":"M16.95 16.95A7 7 0 0 1 5 12v-2"}],["path",{"d":"M18.89 13.23A7 7 0 0 0 19 12v-2"}],["path",{"d":"m2 2 20 20"}],["path",{"d":"M9 9v3a3 3 0 0 0 5.12 2.12"}]],
+  headphones: [["path",{"d":"M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"}]],
+  audioOff: [["path",{"d":"M21 14h-1.343"}],["path",{"d":"M9.128 3.47A9 9 0 0 1 21 12v3.343"}],["path",{"d":"m2 2 20 20"}],["path",{"d":"M20.414 20.414A2 2 0 0 1 19 21h-1a2 2 0 0 1-2-2v-3"}],["path",{"d":"M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 2.636-6.364"}]],
+  video: [["path",{"d":"m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5"}],["rect",{"x":"2","y":"6","width":"14","height":"12","rx":"2"}]],
+  videoOff: [["path",{"d":"M10.66 6H14a2 2 0 0 1 2 2v2.5l5.248-3.062A.5.5 0 0 1 22 7.87v8.196"}],["path",{"d":"M16 16a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h2"}],["path",{"d":"m2 2 20 20"}]],
+  screen: [["path",{"d":"m9 10 3-3 3 3"}],["path",{"d":"M12 13V7"}],["rect",{"width":"20","height":"14","x":"2","y":"3","rx":"2"}],["path",{"d":"M12 17v4"}],["path",{"d":"M8 21h8"}]],
+  monitorOff: [["path",{"d":"M12 17v4"}],["path",{"d":"M17 17H4a2 2 0 0 1-2-2V5a2 2 0 0 1 1.184-1.826"}],["path",{"d":"m2 2 20 20"}],["path",{"d":"M8 21h8"}],["path",{"d":"M8.656 3H20a2 2 0 0 1 2 2v10a2 2 0 0 1-.293 1.042"}]],
+  phone: [["path",{"d":"M13.832 16.568a1 1 0 0 0 1.213-.303l.355-.465A2 2 0 0 1 17 15h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2A18 18 0 0 1 2 4a2 2 0 0 1 2-2h3a2 2 0 0 1 2 2v3a2 2 0 0 1-.8 1.6l-.468.351a1 1 0 0 0-.292 1.233 14 14 0 0 0 6.392 6.384"}]],
+  phoneOff: [["path",{"d":"M10.1 13.9a14 14 0 0 0 3.732 2.668 1 1 0 0 0 1.213-.303l.355-.465A2 2 0 0 1 17 15h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2 18 18 0 0 1-12.728-5.272"}],["path",{"d":"M22 2 2 22"}],["path",{"d":"M4.76 13.582A18 18 0 0 1 2 4a2 2 0 0 1 2-2h3a2 2 0 0 1 2 2v3a2 2 0 0 1-.8 1.6l-.468.351a1 1 0 0 0-.292 1.233 14 14 0 0 0 .244.473"}]],
+  phoneIncoming: [["path",{"d":"M16 2v6h6"}],["path",{"d":"m22 2-6 6"}],["path",{"d":"M13.832 16.568a1 1 0 0 0 1.213-.303l.355-.465A2 2 0 0 1 17 15h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2A18 18 0 0 1 2 4a2 2 0 0 1 2-2h3a2 2 0 0 1 2 2v3a2 2 0 0 1-.8 1.6l-.468.351a1 1 0 0 0-.292 1.233 14 14 0 0 0 6.392 6.384"}]],
+  settings: [["path",{"d":"M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"}],["circle",{"cx":"12","cy":"12","r":"3"}]],
+  users: [["path",{"d":"M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"}],["path",{"d":"M16 3.128a4 4 0 0 1 0 7.744"}],["path",{"d":"M22 21v-2a4 4 0 0 0-3-3.87"}],["circle",{"cx":"9","cy":"7","r":"4"}]],
+  user: [["circle",{"cx":"12","cy":"8","r":"5"}],["path",{"d":"M20 21a8 8 0 0 0-16 0"}]],
+  volume: [["path",{"d":"M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"}],["path",{"d":"M16 9a5 5 0 0 1 0 6"}],["path",{"d":"M19.364 18.364a9 9 0 0 0 0-12.728"}]],
+  volumeOff: [["path",{"d":"M11 4.702a.7.7 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.7.7 0 0 0 11 19.298z"}],["path",{"d":"m16.5 14.5 5-5"}],["path",{"d":"m16.5 9.5 5 5"}]],
+  menu: [["path",{"d":"M4 5h16"}],["path",{"d":"M4 12h16"}],["path",{"d":"M4 19h16"}]],
+  hash: [["line",{"x1":"4","x2":"20","y1":"9","y2":"9"}],["line",{"x1":"4","x2":"20","y1":"15","y2":"15"}],["line",{"x1":"10","x2":"8","y1":"3","y2":"21"}],["line",{"x1":"16","x2":"14","y1":"3","y2":"21"}]],
+  home: [["path",{"d":"M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"}],["path",{"d":"M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"}]],
+  image: [["rect",{"width":"18","height":"18","x":"3","y":"3","rx":"2","ry":"2"}],["circle",{"cx":"9","cy":"9","r":"2"}],["path",{"d":"m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"}]],
+  x: [["path",{"d":"M18 6 6 18"}],["path",{"d":"m6 6 12 12"}]],
+  chevronUp: [["path",{"d":"m18 15-6-6-6 6"}]],
+  more: [["circle",{"cx":"12","cy":"12","r":"1"}],["circle",{"cx":"12","cy":"5","r":"1"}],["circle",{"cx":"12","cy":"19","r":"1"}]],
+  play: [["path",{"d":"M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"}]],
+  pause: [["rect",{"x":"14","y":"3","width":"5","height":"18","rx":"1"}],["rect",{"x":"5","y":"3","width":"5","height":"18","rx":"1"}]],
+  maximize: [["path",{"d":"M8 3H5a2 2 0 0 0-2 2v3"}],["path",{"d":"M21 8V5a2 2 0 0 0-2-2h-3"}],["path",{"d":"M3 16v3a2 2 0 0 0 2 2h3"}],["path",{"d":"M16 21h3a2 2 0 0 0 2-2v-3"}]],
+  minimize: [["path",{"d":"M8 3v3a2 2 0 0 1-2 2H3"}],["path",{"d":"M21 8h-3a2 2 0 0 1-2-2V3"}],["path",{"d":"M3 16h3a2 2 0 0 1 2 2v3"}],["path",{"d":"M16 21v-3a2 2 0 0 1 2-2h3"}]],
+  lock: [["rect",{"width":"18","height":"11","x":"3","y":"11","rx":"2","ry":"2"}],["path",{"d":"M7 11V7a5 5 0 0 1 10 0v4"}]],
+  unlock: [["rect",{"width":"18","height":"11","x":"3","y":"11","rx":"2","ry":"2"}],["path",{"d":"M7 11V7a5 5 0 0 1 9.9-1"}]],
+  plus: [["path",{"d":"M5 12h14"}],["path",{"d":"M12 5v14"}]],
+  eye: [["path",{"d":"M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"}],["circle",{"cx":"12","cy":"12","r":"3"}]],
+  eyeOff: [["path",{"d":"M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.8 10.8 0 0 1-1.444 2.49"}],["path",{"d":"M14.084 14.158a3 3 0 0 1-4.242-4.242"}],["path",{"d":"M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"}],["path",{"d":"m2 2 20 20"}]],
+  messageCircle: [["path",{"d":"M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719"}]],
+  userPlus: [["path",{"d":"M2 21a8 8 0 0 1 13.292-6"}],["circle",{"cx":"10","cy":"8","r":"5"}],["path",{"d":"M19 16v6"}],["path",{"d":"M22 19h-6"}]],
+  userMinus: [["path",{"d":"M2 21a8 8 0 0 1 13.292-6"}],["circle",{"cx":"10","cy":"8","r":"5"}],["path",{"d":"M22 19h-6"}]],
+  ban: [["circle",{"cx":"12","cy":"12","r":"10"}],["path",{"d":"M4.929 4.929 19.07 19.071"}]],
+  check: [["path",{"d":"M20 6 9 17l-5-5"}]],
+  arrowLeft: [["path",{"d":"m12 19-7-7 7-7"}],["path",{"d":"M19 12H5"}]],
+};
+
+function iconSvg(name) {
+ const namespace='http://www.w3.org/2000/svg';
+ const svg=document.createElementNS(namespace,'svg');
+ const attributes={viewBox:'0 0 24 24',width:'20',height:'20',fill:'none',stroke:'currentColor',
+  'stroke-width':'1.8','stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':'true',
+  focusable:'false','data-icon':name};
+ for(const [key,value] of Object.entries(attributes))svg.setAttribute(key,value);
+ const nodes=Object.hasOwn(uiIconNodes,name)?uiIconNodes[name]:uiIconNodes.home;
+ for(const [tag,properties] of nodes){
+  const element=document.createElementNS(namespace,tag);
+  for(const [key,value] of Object.entries(properties))element.setAttribute(key,value);
+  svg.append(element);
+ }
+ return svg;
+}
+function setIcon(node,name) {
+ if(!node)return;
+ const previous=node.querySelector(':scope > svg[data-icon]');
+ if(previous?.getAttribute('data-icon')===name)return;
+ const icon=iconSvg(name);
+ if(previous)previous.replaceWith(icon);
+ else node.prepend(icon);
+}
+function buttonWithIcon(className,name,label,action) {
+ const node=button(className,'',action,label);
+ node.setAttribute('aria-label',label);
+ setIcon(node,name);
+ return node;
+}
+const staticIcons={
+ 'add-group-icon':'plus','join-group-icon':'enter','rail-settings':'settings','channel-icon':'home',
+ 'profile-chevron':'chevronUp','profile-settings':'settings','settings-shortcut':'settings',
+ 'voice-settings':'settings','members-toggle':'users','mobile-menu':'menu','mobile-menu-close':'x',invite:'link',
+ 'top-invite':'link','room-invite':'link',leave:'phoneOff','modal-close':'x',
+ 'accept-call':'phone','decline-call':'phoneOff',
+};
+for(const [id,name] of Object.entries(staticIcons))setIcon($(id),name);
+function updateCallIcons() {
+ const controls=[
+  ['mute',muted?'micOff':'mic',muted?'Ativar microfone':'Desativar microfone',muted],
+  ['profile-mic',muted?'micOff':'mic',muted?'Ativar microfone':'Desativar microfone',muted],
+  ['deafen',deaf?'audioOff':'headphones',deaf?'Ativar áudio':'Silenciar áudio',deaf],
+  ['share',screen?'monitorOff':'screen',screen?'Parar transmissão':'Compartilhar tela',!!screen],
+  ['camera',camera?'video':'videoOff',camera?'Desligar câmera':'Ativar câmera',!!camera],
+ ];
+ for(const [id,name,label,pressed] of controls){
+  const node=$(id);
+  setIcon(node,name);
+  node.setAttribute('aria-label',label);
+  node.setAttribute('aria-pressed',String(pressed));
+  node.title=label;
+ }
+}
 let notificationContext=null,ringTimer=null,ringExpiry=null,incomingCall=null;
 const recentMessageNotices=new Set(),ringNotes=new Set();
 async function unlockNotifications(event){
@@ -503,9 +711,112 @@ function remoteVideoStream(id,kind){
  const stream=remote.get(id)?.[kind];
  return stream?.getVideoTracks().some(track=>track.readyState==='live')?stream:null;
 }
-function renderVoice(c,g,changed){const content=$('content'),inCall=voice?.channel===c.id;let stage=$('voice-stage');if(changed||!stage){const hero=el('div','voice-hero'),heading=el('div');heading.append(el('h2','',c.name),el('p','','Converse com seus amigos e assista às transmissões.'));hero.append(heading,el('div','voice-buttons'));stage=el('div','stage');stage.id='voice-stage';content.replaceChildren(hero,stage);}const actions=content.querySelector('.voice-buttons');actions.replaceChildren();if(!inCall){const b=button('primary',joining?'Conectando…':'Entrar na chamada',safe(()=>joinVoice(g.id,c.id)));b.disabled=joining;actions.append(b);const listen=button('secondary','Entrar só para ouvir',safe(()=>joinVoice(g.id,c.id,true)));listen.disabled=joining;actions.append(listen);}else actions.append(el('span','eyebrow',reconnecting?'● RECONECTANDO…':'● CONECTADO'));if(c.owner===state.me.id||g.owner===state.me.id){actions.append(button('icon-button','⋯',()=>modal('Excluir canal','Esta ação remove o canal para todos os membros.',[],'Excluir',async()=>{const r=await api('delete-channel',{group:g.id,channel:c.id});setState(r.state);}), 'Excluir canal'));}
-if(inCall)for(const p of c.participants){let changedWatch=false;if(!p.screen&&watchedScreen.delete(p.id))changedWatch=true;if(!p.camera&&watchedCamera.delete(p.id))changedWatch=true;if(changedWatch){sendWatch(p.id);const peer=peers.get(p.id);if(peer)applyRemoteVolume(peer,p.id);}}const streams=c.participants.filter(p=>p.screen&&(p.id===client||watchedScreen.has(p.id))&&inCall);const wanted=new Set(streams.map(p=>p.id));for(const card of [...stage.querySelectorAll('.stream-card')])if(!wanted.has(card.dataset.peer))card.remove();for(const p of streams){let card=[...stage.querySelectorAll('.stream-card')].find(x=>x.dataset.peer===p.id);if(!card){card=el('div','stream-card');card.dataset.peer=p.id;const header=el('header');header.append(el('span','',p.name+' · compartilhando tela'),el('span','live','AO VIVO'));const video=el('video');video.autoplay=true;video.playsInline=true;video.muted=true;video.controls=p.id===client;if(p.id!==client){addStreamVolumeControl(header,p);}const full=button('icon-button stream-fullscreen','',safe(()=>toggleStreamFullscreen(card)),'Tela cheia');full.append(fullscreenGlyph());full.setAttribute('aria-label','Tela cheia');header.append(full);const player=el('div','stream-player');player.append(video);if(p.id!==client){const notice=el('p','stream-recovery');notice.hidden=true;notice.setAttribute('role','status');player.append(notice);addQualityControl(player,card,video,p.id);}card.append(header,player);stage.insertBefore(card,stage.querySelector('.people-grid'));}const v=card.querySelector('video'),media=p.id===client?screen:remoteVideoStream(p.id,'video');if(v.srcObject!== (media||null)){v.srcObject=media||null;if(media)v.play().catch(()=>{});}}
-let grid=stage.querySelector('.people-grid');if(!grid){grid=el('div','people-grid');stage.append(grid);}const signature=JSON.stringify([inCall,c.participants,[...watchedScreen],[...watchedCamera]]);if(grid.dataset.signature===signature){for(const tile of grid.querySelectorAll('.person-card[data-voice-peer]')){const cv=tile.querySelector('.camera-video');if(cv){const media=tile.dataset.voicePeer===client?camera:remoteVideoStream(tile.dataset.voicePeer,'camera');if(cv.srcObject!==(media||null)){cv.srcObject=media||null;if(media)cv.play().catch(()=>{});}}}paintSpeaking();return;}grid.dataset.signature=signature;grid.replaceChildren();for(const p of c.participants){const card=el('div','person-card');card.dataset.voicePeer=p.id;const profile=button('participant-profile','',()=>showMember({...p,id:p.user,online:true}));profile.append(avatar(p.name,false,false,p.avatar),el('strong','',p.name+(p.id===client?' (você)':'')));const indicator=el('span','person-state');indicator.append(iconSvg(p.muted?'micOff':'mic'));card.append(indicator,profile,el('small','',p.screen?'Transmitindo':p.camera?'Câmera ligada':p.muted?'Microfone desligado':'Na chamada'));if(p.screen&&p.id!==client&&inCall)card.append(button('secondary watch-media',watchedScreen.has(p.id)?'Parar de assistir':'Assistir transmissão',()=>chooseWatch(p.id,'screen',!watchedScreen.has(p.id))));if(p.camera&&inCall){const visible=p.id===client||watchedCamera.has(p.id);if(visible){const cv=el('video','camera-video');cv.autoplay=true;cv.playsInline=true;cv.muted=true;cv.srcObject=p.id===client?camera:remoteVideoStream(p.id,'camera');card.prepend(cv);if(cv.srcObject)cv.play().catch(()=>{});}if(p.id!==client)card.append(button('secondary watch-media',visible?'Ocultar câmera':'Ver câmera',()=>chooseWatch(p.id,'camera',!visible)));}bindMemberVolume(profile,{...p,id:p.user,online:true});grid.append(card);}if(!c.participants.length)grid.append(el('p','empty','Ninguém está nesta sala ainda. Seja o primeiro!'));}
+function paintParticipantVideo(control){
+ const screen=control.dataset.mediaKind==='screen';
+ const watching=(screen?watchedScreen:watchedCamera).has(control.dataset.mediaPeer);
+ const label=screen?(watching?'Parar de assistir':'Assistir transmissão'):(watching?'Ocultar câmera':'Ver câmera');
+ control.title=label;
+ control.classList.toggle('is-watching',watching);
+ control.replaceChildren(iconSvg(watching?'eyeOff':'eye'),el('span','',label));
+}
+function addParticipantVideoControls(host,p){
+ for(const kind of ['screen','camera']){
+  if(!p[kind])continue;
+  const control=button('secondary watch-media participant-video-control','',()=>{
+   const active=voiceRoom()?.participants.find(member=>member.id===p.id);
+   if(!active?.[kind])return;
+   const watched=kind==='screen'?watchedScreen:watchedCamera;
+   chooseWatch(p.id,kind,!watched.has(p.id));
+  });
+  control.dataset.mediaKind=kind;
+  control.dataset.mediaPeer=p.id;
+  paintParticipantVideo(control);
+  host.append(control);
+ }
+}
+function participantStatus(p){
+ const status=el('div','participant-media-status');
+ const item=(name,icon,active)=>{
+  const badge=el('span','participant-media-badge'+(active?' is-active':''));
+  badge.append(iconSvg(icon),el('span','',name));
+  return badge;
+ };
+ status.append(item(p.muted?'Microfone desligado':'Microfone ligado',p.muted?'micOff':'mic',!p.muted),
+  item(p.camera?'Câmera ligada':'Câmera desligada',p.camera?'video':'videoOff',p.camera));
+ if(p.screen)status.append(item('Transmitindo','screen',true));
+ return status;
+}
+function renderVoice(c,g,changed){
+ const content=$('content'),inCall=voice?.channel===c.id;
+ let stage=$('voice-stage');
+ if(changed||!stage){
+  const hero=el('div','voice-hero'),heading=el('div');
+  heading.append(el('h2','',c.name),el('p','','Converse com seus amigos e assista às transmissões.'));
+  hero.append(heading,el('div','voice-buttons'));
+  stage=el('div','stage');stage.id='voice-stage';
+  content.replaceChildren(hero,stage);
+ }
+ const actions=content.querySelector('.voice-buttons');
+ actions.replaceChildren();
+ if(!inCall){
+  const join=button('primary',joining?'Conectando…':'Entrar na chamada',safe(()=>joinVoice(g.id,c.id)));
+  const listen=button('secondary','Entrar só para ouvir',safe(()=>joinVoice(g.id,c.id,true)));
+  join.disabled=listen.disabled=joining;
+  actions.append(join,listen);
+ }else actions.append(el('span','eyebrow',reconnecting?'RECONECTANDO…':'CONECTADO'));
+ if(c.owner===state.me.id||g.owner===state.me.id){
+  const remove=button('icon-button','',()=>modal('Excluir canal','Esta ação remove o canal para todos os membros.',[],'Excluir',async()=>{
+   const r=await api('delete-channel',{group:g.id,channel:c.id});
+   setState(r.state);
+  }),'Excluir canal');
+  remove.setAttribute('aria-label','Excluir canal');
+  remove.append(iconSvg('more'));
+  actions.append(remove);
+ }
+ if(inCall)for(const p of c.participants){let changedWatch=false;if(!p.screen&&watchedScreen.delete(p.id))changedWatch=true;if(!p.camera&&watchedCamera.delete(p.id))changedWatch=true;if(changedWatch){sendWatch(p.id);const peer=peers.get(p.id);if(peer)applyRemoteVolume(peer,p.id);}}const streams=c.participants.filter(p=>p.screen&&(p.id===client||watchedScreen.has(p.id))&&inCall);const wanted=new Set(streams.map(p=>p.id));for(const card of [...stage.querySelectorAll('.stream-card')])if(!wanted.has(card.dataset.peer))card.remove();for(const p of streams){let card=[...stage.querySelectorAll('.stream-card')].find(x=>x.dataset.peer===p.id);if(!card){card=el('div','stream-card');card.dataset.peer=p.id;const header=el('header');header.append(el('span','',p.name+' · compartilhando tela'),el('span','live','AO VIVO'));const video=el('video');video.autoplay=true;video.playsInline=true;video.muted=true;video.controls=p.id===client;if(p.id!==client){addStreamVolumeControl(header,p);}const full=button('icon-button stream-fullscreen','',safe(()=>toggleStreamFullscreen(card)),'Tela cheia');full.append(fullscreenGlyph());full.setAttribute('aria-label','Tela cheia');header.append(full);const player=el('div','stream-player');player.append(video);if(p.id!==client){const notice=el('p','stream-recovery');notice.hidden=true;notice.setAttribute('role','status');player.append(notice);addQualityControl(player,card,video,p.id);}card.append(header,player);stage.insertBefore(card,stage.querySelector('.people-grid'));}const v=card.querySelector('video'),media=p.id===client?screen:remoteVideoStream(p.id,'video');if(v.srcObject!== (media||null)){v.srcObject=media||null;if(media)v.play().catch(()=>{});}}
+ let grid=stage.querySelector('.people-grid');
+ if(!grid){grid=el('div','people-grid');stage.append(grid);}
+ const signature=JSON.stringify([inCall,c.participants,[...watchedScreen],[...watchedCamera]]);
+ if(grid.dataset.signature===signature){
+  for(const tile of grid.querySelectorAll('.person-card[data-voice-peer]')){
+   const video=tile.querySelector('.camera-video');
+   if(!video)continue;
+   const media=tile.dataset.voicePeer===client?camera:remoteVideoStream(tile.dataset.voicePeer,'camera');
+   if(video.srcObject!==(media||null)){
+    video.srcObject=media||null;
+    if(media)video.play().catch(()=>{});
+   }
+  }
+  paintSpeaking();
+  return;
+ }
+ grid.dataset.signature=signature;
+ grid.replaceChildren();
+ for(const p of c.participants){
+  const card=el('div','person-card'),member={...p,id:p.user,online:true};
+  const self=p.id===client;
+  card.dataset.voicePeer=p.id;
+  const profile=button('participant-profile','',()=>showMember(member));
+  profile.append(avatar(p.name,false,false,p.avatar),el('strong','',p.name+(self?' (você)':'')));
+  bindUserContext(profile,member);
+  if(p.camera&&inCall&&(self||watchedCamera.has(p.id))){
+   const video=el('video','camera-video');
+   video.autoplay=true;video.playsInline=true;video.muted=true;
+   video.srcObject=self?camera:remoteVideoStream(p.id,'camera');
+   card.append(video);
+   if(video.srcObject)video.play().catch(()=>{});
+  }
+  card.append(profile,participantStatus(p));
+  if(inCall&&!self){
+   const controls=el('div','participant-card-actions');
+   controls.append(participantMuteControl(p,p.user,true));
+   addParticipantVideoControls(controls,p);
+   card.append(controls);
+  }
+  grid.append(card);
+ }
+ if(!c.participants.length)grid.append(el('p','empty','Ninguém está nesta sala ainda. Seja o primeiro!'));
+}
 function renderDock(){const v=voiceRoom();$('call-dock').hidden=!voice;$('voice-status').hidden=!voice;if(voice){$('dock-title').textContent=v?.name||'Chamada';$('dock-sub').textContent=reconnecting?'Reconectando automaticamente…':'Voz conectada';$('voice-status').replaceChildren(el('strong','',reconnecting?'● Reconectando…':'● Voz conectada'),el('small','',v?.name||''));}$('mute').classList.toggle('off',muted);$('deafen').classList.toggle('off',deaf);$('share').classList.toggle('on',!!screen);$('share').querySelector('span').textContent=screen?'Parar tela':'Transmitir';$('profile-mic').hidden=!voice;$('profile-mic').classList.toggle('off',muted);$('profile-mic').title=muted?'Ativar microfone':'Desativar microfone';$('camera').classList.toggle('on',!!camera);$('camera').setAttribute('aria-pressed',String(!!camera));$('camera').querySelector('span').textContent=camera?'Desligar câmera':'Câmera';updateCallIcons();paintSpeaking();}
 function micConstraints(){
  const device=voicePrefs.inputDevice;
@@ -545,9 +856,13 @@ async function joinVoice(groupId,channelId,listenOnly=false){
    }
   }
   await iceConfigRequest;
-  voice={group:groupId,channel:channelId};
-  const result=await api('voice',{group:groupId,channel:channelId,client,muted});
+  const call=newConnectionId();
+  const target={group:groupId,channel:channelId,call};
+  voice=target;lastCall=call;
+  const result=await api('voice',{group:groupId,channel:channelId,client,muted,call});
+  if(voice!==target)return;
   setState(result.state);
+  if(reconnecting)return;
   playEffect('join');
   toast(listenOnly?'Você entrou para ouvir. Use Ativar microfone quando quiser falar.':'Você entrou na chamada.');
  }catch(error){
@@ -556,10 +871,10 @@ async function joinVoice(groupId,channelId,listenOnly=false){
   throw error;
  }finally{
   if(inputContext&&micContext!==inputContext&&inputContext.state!=='closed')inputContext.close().catch(()=>{});
-  joining=false;render();
+  joining=false;render();scheduleResume();
  }
-}function cleanupVoice(){micRecovery=null;remoteAudioContext?.close().catch(()=>{});remoteAudioContext=null;watchedScreen.clear();watchedCamera.clear();speakingPeers.clear();camera?.getTracks().forEach(t=>{t.onended=null;t.stop();});camera=null;callSoundRoster=null;voice=null;reconnecting=false;reconnectEpoch++;clearTimeout(reconnectTimer);reconnectTimer=null;for(const p of peers.values())for(const entry of p.audioOutput||[]){entry.source?.disconnect();entry.speechAnalyser?.disconnect();}disposeMic();watchQuality.clear();watchFps.clear();qualityFeedback.clear();actualFps.clear();for(const p of peers.values()){clearTimeout(p.restartTimer);p.pc.close();}peers.clear();remote.clear();$('remote-audio').replaceChildren();mic?.getTracks().forEach(t=>t.stop());screen?.getTracks().forEach(t=>{t.onended=null;t.stop();});mic=screen=null;muted=deaf=false;}
-async function leaveVoice(){if(!voice)return;playEffect('leave');cleanupVoice();render();const task=(async()=>{if(resumeInFlight)await resumeInFlight;if(ready&&!voice){try{const r=await api('voice',{client});setState(r.state);}catch(e){if(ready)throw e;}}})();leaveInFlight=task;try{await task;}finally{if(leaveInFlight===task)leaveInFlight=null;}}
+}function cleanupVoice(){micRecovery=null;remoteAudioContext?.close().catch(()=>{});remoteAudioContext=null;watchedScreen.clear();watchedCamera.clear();speakingPeers.clear();camera?.getTracks().forEach(t=>{t.onended=null;t.stop();});camera=null;callSoundRoster=null;voice=null;reconnecting=false;reconnectEpoch++;clearTimeout(reconnectTimer);reconnectTimer=null;for(const p of peers.values())for(const entry of p.audioOutput||[])disconnectRemoteAudio(entry);disposeMic();watchQuality.clear();watchFps.clear();qualityFeedback.clear();actualFps.clear();for(const p of peers.values()){clearTimeout(p.restartTimer);p.pc.close();}peers.clear();remote.clear();$('remote-audio').replaceChildren();mic?.getTracks().forEach(t=>t.stop());screen?.getTracks().forEach(t=>{t.onended=null;t.stop();});mic=screen=null;muted=deaf=false;}
+async function leaveVoice(){if(!voice)return;const {call}=voice;playEffect('leave');cleanupVoice();render();const task=(async()=>{if(resumeInFlight)await resumeInFlight;if(ready&&!voice){try{const r=await api('voice',{client,call});if(!voice)setState(r.state);}catch(e){if(ready)throw e;}}})();leaveInFlight=task;try{await task;}finally{if(leaveInFlight===task)leaveInFlight=null;}}
 const mediaSlots=['voice','screen','screenAudio','camera'];
 const iceRestartLimit=2;
 function activePeer(p){return peers.get(p.id)===p&&p.pc.signalingState!=='closed';}
@@ -578,7 +893,7 @@ async function setTracks(p){
  }
  await applyVideoQuality(p);
 }
-function sendSignal(to,signal){return api('signal',{client,to,signal});}
+function sendSignal(to,signal){return api('signal',{client,call:voice?.call,to,signal});}
 function enqueuePeer(p,action){
  p.queue=p.queue.then(()=>{if(activePeer(p))return action();}).catch(error=>{
   if(activePeer(p)){
@@ -645,19 +960,32 @@ function bindRemoteTrack(p,media,{track,transceiver}){
  track.addEventListener('unmute',refresh);
  track.addEventListener('ended',()=>{
   stream.removeTrack(track);
-  if(audio&&!stream.getTracks().length)audio.srcObject=null;
+  if(audio&&!stream.getTracks().length){
+   audio.srcObject=null;
+   disconnectRemoteAudio(p.audioOutput[audioIndex]);
+  }
   if(activePeer(p))render();
  });
- if(slot==='voice'&&remoteAudioContext){
-  const entry=p.audioOutput[0];
-  entry.source?.disconnect();
-  entry.speechAnalyser?.disconnect();
+ if(audio&&remoteAudioContext&&(slot==='voice'||!nativeAudioVolume)){
+  const entry=p.audioOutput[audioIndex];
+  disconnectRemoteAudio(entry);
   try{
    entry.source=remoteAudioContext.createMediaStreamSource(stream);
-   entry.speechAnalyser=remoteAudioContext.createAnalyser();
-   entry.speechAnalyser.fftSize=512;
-   entry.source.connect(entry.speechAnalyser);
-  }catch(error){console.warn('Medidor de áudio remoto',error);}
+   if(slot==='voice'){
+    entry.speechAnalyser=remoteAudioContext.createAnalyser();
+    entry.speechAnalyser.fftSize=512;
+    entry.source.connect(entry.speechAnalyser);
+   }
+   if(!nativeAudioVolume){
+    entry.gain=remoteAudioContext.createGain();
+    entry.gain.gain.value=0;
+    entry.source.connect(entry.gain).connect(remoteAudioContext.destination);
+   }
+  }catch(error){
+   disconnectRemoteAudio(entry);
+   console.warn('Processamento de áudio remoto indisponível',error);
+  }
+  applyRemoteVolume(p,p.id);
  }
  refresh();
 }
@@ -696,7 +1024,7 @@ function createPeer(id,init){
  }
  return p;
 }
-function removePeer(id){watchedScreen.delete(id);watchedCamera.delete(id);speakingPeers.delete(id);const p=peers.get(id);for(const entry of p?.audioOutput||[]){entry.source?.disconnect();entry.speechAnalyser?.disconnect();}watchQuality.delete(id);watchFps.delete(id);qualityFeedback.delete(id);actualFps.delete(id);clearTimeout(p?.restartTimer);p?.pc.close();peers.delete(id);remote.delete(id);for(const a of [...$('remote-audio').children])if(a.dataset.peer===id)a.remove();}
+function removePeer(id){watchedScreen.delete(id);watchedCamera.delete(id);speakingPeers.delete(id);const p=peers.get(id);for(const entry of p?.audioOutput||[])disconnectRemoteAudio(entry);watchQuality.delete(id);watchFps.delete(id);qualityFeedback.delete(id);actualFps.delete(id);clearTimeout(p?.restartTimer);p?.pc.close();peers.delete(id);remote.delete(id);for(const a of [...$('remote-audio').children])if(a.dataset.peer===id)a.remove();}
 function syncPeers(){if(!voice)return;const ids=new Set((voiceRoom()?.participants||[]).filter(p=>p.id!==client).map(p=>p.id));for(const id of peers.keys())if(!ids.has(id))removePeer(id);for(const id of ids)if(client<id&&!peers.has(id))createPeer(id,true);}
 function remoteIceFragments(description){
  return new Set((description?.sdp||'').match(/^a=ice-ufrag:[^\r\n]+/gm)?.map(line=>line.slice(12))||[]);
@@ -760,7 +1088,18 @@ function receive({from,signal}){
 async function updateTracks(){
  await Promise.all([...peers.values()].map(p=>enqueuePeer(p,()=>setTracks(p))));
 }
-async function status(){if(voice&&ready&&!reconnecting){const r=await api('status',{client,muted,screen:!!screen,camera:!!camera});setState(r.state);}}
+async function status(){
+ const target=voice;
+ if(!target||!ready||reconnecting)return;
+ try{
+  const r=await api('status',{client,call:target.call,muted,screen:!!screen,camera:!!camera});
+  if(voice===target)setState(r.state);
+ }catch(e){
+  if(voice!==target)return;
+  if(e.code==='CALL_DISPLACED'){showCallDisplaced(target.call);return;}
+  throw e;
+ }
+}
 function stopMicrophone(){
  const input=mic;
  mic=null;
@@ -813,41 +1152,197 @@ $('mute').onclick=$('profile-mic').onclick=safe(toggleMute);$('deafen').onclick=
 
 // Profile, account and device-local voice preferences.
 let settingsPage=null,settingsRendered=null,voicePrefs={volume:100,sensitivity:65,mode:'auto',key:'KeyV'},pttHeld=false,processedMic=null,micContext=null,micGain=null,micGate=null,micAnalyser=null,micTimer=null,lastLevel=0,lastSpeech=0;
-let memberVolumeMenu=null;
-function closeMemberVolume(){memberVolumeMenu?.remove();memberVolumeMenu=null;}
-document.addEventListener('pointerdown',e=>{if(memberVolumeMenu&&!memberVolumeMenu.contains(e.target))closeMemberVolume();});
-document.addEventListener('keydown',e=>{if(e.key==='Escape')closeMemberVolume();});
-window.addEventListener('resize',closeMemberVolume);
-function bindMemberVolume(node,m){
- if(m.id===state.me.id)return;
- let timer=null,origin=null,suppressUntil=0;
- const cancel=()=>{clearTimeout(timer);timer=null;origin=null;};
- const open=(x,y)=>{
-  closeMemberVolume();
-  const menu=el('div','member-volume-menu');menu.setAttribute('role','dialog');menu.setAttribute('aria-label','Ações de '+m.name);
-  menu.append(el('strong','',m.name),button('secondary','Ver perfil',()=>showMember(m)));
-  const p=voiceRoom()?.participants.find(p=>p.user===m.id);
-  if(p){
-   addVolumeControl(menu,p,m.id);
-   menu.append(button('secondary',userVolume(p.id,m.id)===0?'Restaurar áudio':'Silenciar localmente',()=>{
-    const key=volumeKey(p.id,m.id);personVolumes.set(key,userVolume(p.id,m.id)===0?100:0);
-    for(const [id,peer] of peers)if(volumeKey(id)===key)applyRemoteVolume(peer,id);
-    closeMemberVolume();
-   }));
-   for(const [kind,available,watched] of [['camera',p.camera,watchedCamera],['screen',p.screen,watchedScreen]])if(available)menu.append(button('secondary',(watched.has(p.id)?'Ocultar ':'Visualizar ')+(kind==='camera'?'câmera':'transmissão'),()=>{closeMemberVolume();chooseWatch(p.id,kind,!watched.has(p.id));}));
-  }
-  document.body.append(menu);memberVolumeMenu=menu;
-  Object.assign(menu.style,{display:'grid',gap:'8px',maxHeight:'calc(100dvh - 16px)',overflowY:'auto'});
-  menu.style.left=Math.max(8,Math.min(x,innerWidth-menu.offsetWidth-8))+'px';menu.style.top=Math.max(8,Math.min(y,innerHeight-menu.offsetHeight-8))+'px';
-  menu.querySelector('button')?.focus({preventScroll:true});
- };
- node.addEventListener('contextmenu',e=>{e.preventDefault();cancel();if(performance.now()<suppressUntil)return;open(e.clientX,e.clientY);});
- node.addEventListener('pointerdown',e=>{if(e.pointerType!=='touch'||!e.isPrimary)return;cancel();origin={x:e.clientX,y:e.clientY};timer=setTimeout(()=>{if(!origin||!node.isConnected)return;const {x,y}=origin;cancel();suppressUntil=performance.now()+1000;open(x,y);},550);});
- node.addEventListener('pointermove',e=>{if(origin&&Math.hypot(e.clientX-origin.x,e.clientY-origin.y)>10)cancel();});
- for(const event of ['pointerup','pointercancel','pointerleave'])node.addEventListener(event,cancel);
- node.addEventListener('click',e=>{if(performance.now()<suppressUntil){e.preventDefault();e.stopImmediatePropagation();}},true);
+let userContext = null, userProfileCard = null, userProfileTrigger = null;
+
+function profileAction(label, icon, run, style = 'secondary') {
+ const control = button(style + ' user-profile-action', label, safe(run), label);
+ control.prepend(iconSvg(icon));
+ return control;
 }
-function showMember(m){closeMemberVolume();const a=avatar(m.name,false,m.online,m.avatar);a.classList.add('profile-preview');const fields=[a,el('p','settings-note',m.bio||'Nenhuma biografia adicionada.')];if(voice&&m.online&&m.id!==state.me.id)fields.push(button('secondary','Ligar / convidar para chamada',safe(async()=>{await inviteMemberToCall(m);$('modal').close();})));fields.push(...socialInterface.profileActions(m));modal(m.name,m.online?'Online':'Offline',fields,'Fechar',async()=>{});}
+
+function profileDetails(member) {
+ if (member.id === state.me.id) return state.me;
+ for (const group of state.groups) {
+  const available = group.members.find(user => user.id === member.id);
+  if (available) return {...available, ...member};
+ }
+ return member;
+}
+
+function profileOptions(host, member, close, reposition = () => {}) {
+ host.append(...socialInterface.profileActions(member, close));
+ const participant = voiceRoom()?.participants.find(item => item.user === member.id);
+ if (participant && participant.id !== client && member.id !== state.me.id) {
+  const controls = el('section', 'user-profile-media');
+  controls.setAttribute('aria-label', 'Controles locais da chamada');
+  addParticipantAudioControls(controls, participant, member.id);
+  addParticipantVideoControls(controls, participant);
+  host.append(controls);
+ }
+ if (!voice || reconnecting || !ready || member.id === state.me.id) return;
+ const call = voice;
+ const query = new URLSearchParams({client, group:call.group, channel:call.channel, target:member.id});
+ api('call-invite?' + query).then(({available}) => {
+  if (!available || voice !== call || reconnecting || !host.isConnected) return;
+  const dialog = host.closest('dialog');
+  if (dialog && !dialog.open) return;
+  host.prepend(profileAction('Convidar para chamada', 'phoneIncoming', async () => {
+   if (voice !== call || reconnecting) return;
+   await inviteMemberToCall(member);
+   close();
+  }, 'primary'));
+  reposition();
+ }).catch(() => {});
+}
+
+function closeUserContext(restoreFocus = false) {
+ if (!userContext) return;
+ const {menu, trigger} = userContext;
+ userContext = null;
+ menu.remove();
+ if (restoreFocus && trigger.isConnected) trigger.focus({preventScroll:true});
+}
+
+document.addEventListener('pointerdown', event => {
+ if (userContext && !userContext.menu.contains(event.target)) closeUserContext();
+});
+document.addEventListener('keydown', event => {
+ if (!userContext || event.key !== 'Escape') return;
+ event.preventDefault();
+ event.stopPropagation();
+ closeUserContext(true);
+}, true);
+window.addEventListener('resize', () => closeUserContext());
+
+function showUserContext(member, trigger, x, y, focus) {
+ closeUserContext();
+ const menu = el('div', 'member-volume-menu user-context-menu');
+ menu.id = 'user-context-menu';
+ menu.setAttribute('role', 'dialog');
+ menu.setAttribute('aria-label', 'Ações de ' + member.name);
+ const actions = el('div', 'user-profile-actions');
+ actions.append(profileAction('Ver perfil', 'user', () => showMember(member, trigger)));
+ menu.append(el('strong', 'user-context-heading', member.name), actions);
+ document.body.append(menu);
+ userContext = {menu, trigger};
+ const position = () => {
+  const viewport = window.visualViewport;
+  const left = (viewport?.offsetLeft || 0) + 8;
+  const top = (viewport?.offsetTop || 0) + 8;
+  const width = (viewport?.width || innerWidth) - 16;
+  const height = (viewport?.height || innerHeight) - 16;
+  menu.style.maxWidth = width + 'px';
+  menu.style.maxHeight = height + 'px';
+  menu.style.left = Math.max(left, Math.min(x, left + width - menu.offsetWidth)) + 'px';
+  menu.style.top = Math.max(top, Math.min(y, top + height - menu.offsetHeight)) + 'px';
+ };
+ profileOptions(actions, profileDetails(member), () => closeUserContext(true), position);
+ position();
+ if (focus) menu.querySelector('button').focus({preventScroll:true});
+}
+
+function bindUserContext(trigger, member) {
+ if (!member?.id) return trigger;
+ trigger.classList.add('user-profile-trigger');
+ trigger.setAttribute('aria-haspopup', 'dialog');
+ trigger.title ||= 'Abrir perfil de ' + member.name;
+ let press, holdTimer, suppressClickUntil = 0;
+ const cancelHold = () => {
+  clearTimeout(holdTimer);
+  press = null;
+  if (suppressClickUntil === Infinity) suppressClickUntil = performance.now() + 700;
+ };
+ trigger.onclick = event => {
+  if (performance.now() < suppressClickUntil) {
+   event.preventDefault();
+   suppressClickUntil = 0;
+   return;
+  }
+  showMember(member, trigger);
+ };
+ trigger.addEventListener('contextmenu', event => {
+  event.preventDefault();
+  const touch = event.pointerType === 'touch' || !!press;
+  clearTimeout(holdTimer);
+  if (touch && press) {
+   if (suppressClickUntil === Infinity) return;
+   suppressClickUntil = Infinity;
+  } else if (touch) suppressClickUntil = performance.now() + 700;
+  const rect = trigger.getBoundingClientRect();
+  showUserContext(member, trigger, event.clientX || rect.left, event.clientY || rect.bottom, !touch);
+ });
+ trigger.addEventListener('keydown', event => {
+  if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
+  event.preventDefault();
+  const rect = trigger.getBoundingClientRect();
+  showUserContext(member, trigger, rect.left, rect.bottom, true);
+ });
+ trigger.addEventListener('pointerdown', event => {
+  if (event.pointerType !== 'touch' || !event.isPrimary || event.button !== 0) return;
+  cancelHold();
+  suppressClickUntil = 0;
+  press = {id:event.pointerId, x:event.clientX, y:event.clientY};
+  holdTimer = setTimeout(() => {
+   if (!press || !trigger.isConnected) return;
+   suppressClickUntil = Infinity;
+   showUserContext(member, trigger, press.x, press.y, false);
+  }, 550);
+ });
+ trigger.addEventListener('pointermove', event => {
+  if (press?.id === event.pointerId && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 12) cancelHold();
+ });
+ for (const name of ['pointerup', 'pointercancel', 'pointerleave', 'lostpointercapture']) {
+  trigger.addEventListener(name, event => { if (press?.id === event.pointerId) cancelHold(); });
+ }
+ return trigger;
+}
+
+function showMember(member, trigger = document.activeElement) {
+ if (!state || !member?.id) return;
+ closeUserContext();
+ member = profileDetails(member);
+ if (!userProfileCard) {
+  userProfileCard = el('dialog', 'user-profile-card');
+  userProfileCard.id = 'user-profile-card';
+  userProfileCard.setAttribute('aria-labelledby', 'user-profile-name');
+  userProfileCard.addEventListener('click', event => {
+   if (event.target !== userProfileCard) return;
+   const box = userProfileCard.getBoundingClientRect();
+   if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) {
+    userProfileCard.close();
+   }
+  });
+  userProfileCard.addEventListener('close', () => {
+   if (userProfileTrigger?.isConnected) userProfileTrigger.focus({preventScroll:true});
+   userProfileTrigger = null;
+  });
+  document.body.append(userProfileCard);
+ }
+ userProfileTrigger = trigger;
+ const hero = el('header', 'user-profile-hero');
+ const picture = avatar(member.name, false, member.online, member.avatar);
+ const identity = el('div', 'user-profile-identity');
+ const name = el('h2', '', member.name);
+ name.id = 'user-profile-name';
+ identity.append(name);
+ if (member.username) identity.append(el('p', 'user-profile-handle', '@' + member.username));
+ if (member.id === state.me.id || typeof member.online === 'boolean') {
+  const status = member.id === state.me.id ? 'Você' : member.online ? 'Online' : 'Offline';
+  identity.append(el('span', 'user-profile-presence' + (member.online ? ' online' : ''), status));
+ }
+ const close = button('icon-button user-profile-close', '', () => userProfileCard.close(), 'Fechar perfil');
+ close.setAttribute('aria-label', 'Fechar perfil');
+ close.append(iconSvg('x'));
+ hero.append(picture, identity, close);
+ const actions = el('section', 'user-profile-actions');
+ actions.setAttribute('aria-label', 'Ações do perfil');
+ userProfileCard.replaceChildren(hero);
+ if (member.bio) userProfileCard.append(el('p', 'user-profile-bio', member.bio));
+ userProfileCard.append(actions);
+ if (!userProfileCard.open) userProfileCard.showModal();
+ profileOptions(actions, member, () => userProfileCard.close());
+ close.focus();
+}
 function paintAvatar(node,name,photo){node.textContent=initials(name);if(photo){const img=el('img','avatar-image');img.src=photo;img.alt='';img.onerror=()=>img.remove();node.append(img);}}
 let pitchNode=null;
 function loadVoicePrefs(){try{const saved=JSON.parse(localStorage.getItem('voxora-voice-'+state.me.id)||'{}');voicePrefs={volume:Number.isFinite(saved.volume)?Math.max(0,Math.min(100,saved.volume)):100,sensitivity:Number.isFinite(saved.sensitivity)?Math.max(0,Math.min(100,saved.sensitivity)):65,mode:['auto','ptt','open'].includes(saved.mode)?saved.mode:'auto',inputDevice:typeof saved.inputDevice==='string'?saved.inputDevice:'',noiseSuppression:saved.noiseSuppression!==false,pitch:Number.isFinite(saved.pitch)?Math.max(-6,Math.min(6,saved.pitch)):0,key:/^(Key[A-Z]|Digit[0-9]|F[1-9]|F1[0-2])$/.test(saved.key)?saved.key:'KeyV'};}catch{}}
@@ -876,7 +1371,7 @@ function twoFactorPanel(card){
  });confirm.append(pwLabel,key,codeLabel,submitButton('Confirmar e ativar'));form.replaceWith(confirm);
  });form.append(pwLabel);if(enabled)form.append(codeLabel);form.append(submitButton(enabled?'Desativar proteção':'Configurar proteção'));section.append(form);card.append(section);
 }
-function renderSettings(){if(settingsRendered===settingsPage)return;settingsRendered=settingsPage;viewKey='settings';const root=el('div','settings-page'),header=el('div','settings-header');header.append(button('secondary','← Voltar',()=>{closeSettings();render();}),el('div','eyebrow','SEU ESPAÇO, DO SEU JEITO'),el('h1','','Configurações'));const tabs=el('nav','settings-tabs');for(const [key,label] of [['profile','Meu perfil'],['account','Minha conta'],['voice','Voz e vídeo'],['privacy','Privacidade'],['transmission','Transmissão'],['sounds','Sons'],['appearance','Aparência'],['system','Sistema']])tabs.append(button('secondary'+(settingsPage===key?' selected':''),label,()=>openSettings(key)));tabs.append(button('secondary account-logout','Sair da conta',()=>$('logout').click()));const layout=el('div','settings-layout');const card=el('section','settings-card');layout.append(tabs,card);root.append(header,layout);$('content').replaceChildren(root);$('content').scrollTop=0;
+function renderSettings(){if(settingsRendered===settingsPage)return;settingsRendered=settingsPage;viewKey='settings';const root=el('div','settings-page'),header=el('div','settings-header');const back=button('secondary settings-back','Voltar',()=>{closeSettings();render();},'Voltar');setIcon(back,'arrowLeft');header.append(back,el('div','eyebrow','SEU ESPAÇO, DO SEU JEITO'),el('h1','','Configurações'));const tabs=el('nav','settings-tabs');for(const [key,label] of [['profile','Meu perfil'],['account','Minha conta'],['voice','Voz e vídeo'],['privacy','Privacidade'],['transmission','Transmissão'],['sounds','Sons'],['appearance','Aparência'],['system','Sistema']])tabs.append(button('secondary'+(settingsPage===key?' selected':''),label,()=>openSettings(key)));tabs.append(button('secondary account-logout','Sair da conta',()=>$('logout').click()));const layout=el('div','settings-layout');const card=el('section','settings-card');layout.append(tabs,card);root.append(header,layout);$('content').replaceChildren(root);$('content').scrollTop=0;
 if(settingsPage==='sounds'){card.append(el('h2','','Sons'));const label=el('label','check-label'),check=el('input');check.type='checkbox';check.checked=localStorage.getItem('voxora-effects')!=='off';check.onchange=()=>{localStorage.setItem('voxora-effects',check.checked?'on':'off');if(check.checked)playEffect('join');};label.append(check,document.createTextNode('Ativar efeitos sonoros'));card.append(label);notificationSettings(card);
 }else if(settingsPage==='privacy'){card.append(el('h2','','Privacidade'),el('p','settings-note','Gerencie suas credenciais em Minha conta. As permissões de câmera e microfone são controladas pelo navegador ou sistema operacional.'),button('secondary','Minha conta',()=>openSettings('account')));
 }else if(settingsPage==='transmission'){card.append(el('h2','','Transmissão'),el('p','settings-note','Ajuste resolução e FPS no cartão da transmissão que estiver assistindo. O modo automático adapta a qualidade à conexão. Até 4K e 144 FPS, conforme hardware e rede.')); 

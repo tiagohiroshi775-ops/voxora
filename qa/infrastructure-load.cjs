@@ -155,7 +155,8 @@ async function run() {
     }
     for (let i = 0; i < sseCount; i++) {
       const id = randomUUID();
-      connections.push(id);
+      const connection = {client:id, call:randomUUID()};
+      connections.push(connection);
       const response = await fetch(server.base + '/api/events?client=' + id,
         {headers:headers(i), signal:AbortSignal.any([controller.signal, AbortSignal.timeout(180_000)])});
       assert.equal(response.status, 200);
@@ -165,7 +166,7 @@ async function run() {
         } catch {}
         if (!controller.signal.aborted) sseDisconnects++;
       })();
-      assert.equal(await call('voice', i, {client:id, group, channel:voice[Math.floor(i / 6)].id}), 200);
+      assert.equal(await call('voice', i, {...connection, group, channel:voice[Math.floor(i / 6)].id}), 200);
     }
 
     const prefix = 'social/conversations/' + conversation + '/messages?limit=40&before=';
@@ -192,7 +193,7 @@ async function run() {
             try {
               if (number % 12 === 0) {
                 const actor = writes++ % sseCount;
-                status = await call('status', actor, {client:connections[actor], muted:!!(Math.floor((writes - 1) / sseCount) % 2)});
+                status = await call('status', actor, {...connections[actor], muted:!!(Math.floor((writes - 1) / sseCount) % 2)});
               } else {
                 const cursor = historyCount - ((number * 173) % (historyCount - 100));
                 status = await call(prefix + cursor, number % audience);

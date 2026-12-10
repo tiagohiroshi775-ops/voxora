@@ -38,6 +38,11 @@ async function main() {
     }));
     const [ana, bia, caio, davi] = users;
     const nav = user => user.page.getByRole('navigation', {name: 'Área social'});
+    const profile = user => user.page.locator('#user-profile-card');
+    const dismissProfile = async user => {
+      await user.page.keyboard.press('Escape');
+      await profile(user).waitFor({state: 'hidden'});
+    };
     const findUser = async (actor, target) => {
       await actor.page.getByRole('searchbox').fill(target.name);
       await button(actor.page, 'Buscar').click();
@@ -52,9 +57,17 @@ async function main() {
       await button(nav(target), 'Amigos').click();
     }
 
+    const prospectiveFriend = await findUser(ana, bia);
+    await prospectiveFriend.locator('.vox-social-person-profile').click();
+    await profile(ana).getByRole('heading', {name: bia.name, exact: true}).waitFor();
+    await button(profile(ana), 'Adicionar amigo').waitFor();
+    assert.equal(await button(profile(ana), 'Enviar mensagem privada').count(), 0);
+    await dismissProfile(ana);
+
     await befriend(ana, bia);
     await befriend(ana, caio);
-    await button(nav(ana), 'Online').click();
+    assert.equal(await button(nav(ana), 'Online').count(), 0);
+    assert.equal(await ana.page.getByText('Apenas não lidas', {exact: true}).count(), 0);
     await ana.page.getByText('@' + bia.name + ' · Online', {exact: true}).waitFor();
     const friendRow = ana.page.locator('.vox-social-person').filter({hasText: '@' + bia.name}).last();
     await button(friendRow, 'Conversar').click();
@@ -66,6 +79,61 @@ async function main() {
     await nav(bia).getByRole('button', {name: new RegExp(ana.name)}).click();
     await history(bia).getByText('Olá, conversa privada').waitFor();
     await bia.page.locator('#home[data-unread=""]').waitFor();
+
+    await button(history(bia), 'Abrir perfil de ' + ana.name).click();
+    await profile(bia).getByRole('heading', {name: ana.name, exact: true}).waitFor();
+    await button(profile(bia), 'Enviar mensagem privada').waitFor();
+    await button(profile(bia), 'Remover amigo').waitFor();
+    await dismissProfile(bia);
+    const author = button(history(bia), ana.name);
+    const contextMenu = bia.page.locator('#user-context-menu');
+    await author.click({button: 'right'});
+    await button(contextMenu, 'Ver perfil').waitFor();
+    await button(contextMenu, 'Enviar mensagem privada').waitFor();
+    await bia.page.keyboard.press('Escape');
+    await contextMenu.waitFor({state: 'hidden'});
+    assert.ok(await author.evaluate(node => node === document.activeElement));
+    await author.press('Shift+F10');
+    await button(contextMenu, 'Ver perfil').click();
+    await profile(bia).getByRole('heading', {name: ana.name, exact: true}).waitFor();
+    await dismissProfile(bia);
+
+    const mobile = await browser.newContext({
+      storageState: await bia.context.storageState(),
+      hasTouch: true,
+      isMobile: true,
+      viewport: {width: 390, height: 844},
+    });
+    try {
+      const page = await mobile.newPage();
+      const finger = await mobile.newCDPSession(page);
+      const phone = {page};
+      await page.goto(origin);
+      await page.locator('#mobile-menu').tap();
+      await nav(phone).getByRole('button', {name: new RegExp(ana.name)}).tap();
+      const target = button(history(phone), ana.name);
+      await target.waitFor();
+      const box = await target.boundingBox();
+      assert.ok(box && box.height >= 44);
+      const menu = page.locator('#user-context-menu');
+      await finger.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [{x: box.x + box.width / 2, y: box.y + box.height / 2}]});
+      try {
+        await menu.waitFor();
+      } finally {
+        await finger.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+      }
+      assert.ok(await menu.evaluate(node => {
+        const box = node.getBoundingClientRect();
+        return box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight;
+      }));
+      assert.equal(await profile(phone).isVisible(), false);
+      await button(menu, 'Ver perfil').tap();
+      await profile(phone).getByRole('heading', {name: ana.name, exact: true}).waitFor();
+      await button(profile(phone), 'Fechar perfil').tap();
+      await profile(phone).waitFor({state: 'hidden'});
+    } finally {
+      await mobile.close();
+    }
 
     const image = await png('#2468ac');
     const uploadDialog = ana.page.getByRole('dialog', {name: 'Pré-visualização do anexo'});
@@ -192,6 +260,24 @@ async function main() {
 
     const server = await caio.context.request.post(origin + '/api/groups', {data: {name: 'Servidor de teste'}});
     assert.equal(server.status(), 200);
+    const {state: {groups: [testServer]}} = await server.json();
+    const serverChannel = testServer.channels.find(item => item.type === 'text');
+    assert.equal((await ana.context.request.post(origin + '/api/invite', {data: {code: testServer.code}})).status(), 200);
+    assert.equal((await caio.context.request.post(origin + '/api/message', {
+      data: {group: testServer.id, channel: serverChannel.id, text: 'Perfil em um canal'},
+    })).status(), 200);
+    await ana.page.reload();
+    const serverButton = user => user.page.getByRole('button', {name: 'Servidor de teste', exact: true});
+    await serverButton(ana).click();
+    await ana.page.getByText('Perfil em um canal', {exact: true}).waitFor();
+    const member = ana.page.locator('#member-list').getByRole('button', {name: caio.name, exact: true});
+    await member.click();
+    await profile(ana).getByRole('heading', {name: caio.name, exact: true}).waitFor();
+    await dismissProfile(ana);
+    await button(ana.page.locator('.chat'), 'Abrir perfil de ' + caio.name).click();
+    await button(profile(ana), 'Enviar mensagem privada').click();
+    await profile(ana).waitFor({state: 'hidden'});
+    await ana.page.locator('.vox-social-chat').getByRole('heading', {name: caio.name, exact: true}).waitFor();
     await caio.page.reload();
     await caio.page.getByRole('button', {name: 'Servidor de teste', exact: true}).click();
     const serverArt = caio.page.locator('#server-artwork');

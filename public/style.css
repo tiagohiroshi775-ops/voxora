@@ -73,9 +73,39 @@
 }
 .stream-recovery{position:absolute;inset:0;display:grid;place-items:center;margin:0;padding:20px;text-align:center;background:#090a0fd9;color:#fff;pointer-events:none}.stream-recovery[hidden]{display:none}
 
+.person-card{grid-template-columns:minmax(0,1fr)}
+.person-card .participant-profile strong{max-width:100%;overflow-wrap:anywhere;text-align:center}
+.participant-media-status,.participant-card-actions{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;width:100%;min-width:0}
+.participant-media-badge{display:inline-flex;align-items:center;gap:4px;padding:3px 5px;border-radius:6px;background:#10131a;color:#c4cad7;font-size:11px}
+.participant-media-badge.is-active{color:var(--lime)}
+.participant-media-badge svg,.participant-local-mute svg,.participant-video-control svg{flex:none;width:16px;height:16px}
+.participant-audio-controls{display:grid;gap:8px}
+.participant-local-mute,.participant-video-control{display:inline-flex;justify-content:center;align-items:center;gap:6px}
+.participant-local-mute[aria-pressed=true]{border-color:#85515c;background:#54313a;color:#ffb5bf}
+.participant-video-control.is-watching{border-color:#56694f;color:var(--lime)}
+@media(max-width:680px){
+ .participant-local-mute,.participant-video-control{min-width:44px;min-height:44px}
+ .participant-volume input{min-height:44px}
+}
+
+.profile-chevron{display:inline-flex;align-items:center}
+.profile-chevron svg,.channel-lock,.mini-person > svg{width:14px;height:14px;flex:none}
+.incoming-call button{display:inline-flex;align-items:center;justify-content:center;gap:7px}
+.stream-viewer-exit{display:grid;place-items:center}
+.settings-back{display:inline-flex;align-items:center;gap:7px}
+
 /* 1.6.1: comfortable mobile touch targets */
 .vox-attach-icon{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;min-width:44px;min-height:44px}
+.mobile-menu-close{display:none}
+.toast{pointer-events:none}
 @media(max-width:680px){
+ .rail{min-height:0;overflow-y:auto}
+ .rail > :not(.group-list){flex:none}
+ .rail .group-list{min-height:0;flex:0 1 auto}
+ .rail .group-button{flex:none}
+ .side-head .mobile-menu-close{display:grid;place-items:center;width:44px;height:44px;flex:none}
+ .app.show-sidebar .mobile-menu{visibility:hidden}
+ body:has(#call-dock:not([hidden])) .toast{top:calc(64px + env(safe-area-inset-top));bottom:auto}
  .group-button,.rail-action span{width:44px;height:44px}
  .rail-action{min-height:48px}.rail-action small{font-size:10px}
  .top-actions .icon-button,.mobile-menu,.rail-settings,.stream-fullscreen{min-width:44px;min-height:44px}

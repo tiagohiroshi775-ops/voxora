@@ -104,36 +104,48 @@ const socialInterface = (() => {
   }
 
   async function relationship(id, operation) {
-    if (operation === 'block' && !confirm('Bloquear este usuário?')) return;
+    if (operation === 'block' && !confirm('Bloquear este usuário?')) return false;
     await request('relationships', {user: id, action: operation});
     queryResults = queryResults.filter(user => operation !== 'block' || user.id !== id);
     await refresh();
+    return true;
   }
 
-  function profileActions(user) {
-    if (!user?.id || user.id === state.me.id) return [];
+  function profileActions(user, close) {
+    if (!loaded || !user?.id || user.id === state.me.id) return [];
     const relation = relationships.find(item => item.user?.id === user.id);
-    const blocked = blocks.some(item => (typeof item === 'string' ? item : item.id || item.user?.id) === user.id);
-    const run = operation => async () => { await relationship(user.id, operation); $('modal').close(); };
-    if (blocked) return [action('Desbloquear', run('unblock'))];
-    return [
-      action('Enviar mensagem privada', async () => { await direct(user); $('modal').close(); }),
-      ...(relation?.status === 'accepted' ? [action('Remover amigo', run('remove'))] : !relation ? [action('Adicionar amigo', run('request'))] : []),
-      action('Bloquear usuário', run('block')),
-    ];
+    const run = operation => async () => { if (await relationship(user.id, operation)) close(); };
+    if (blocks.includes(user.id)) return [profileAction('Desbloquear', 'unlock', run('unblock'))];
+    const options = [];
+    if (relation?.status === 'accepted') {
+      options.push(
+        profileAction('Enviar mensagem privada', 'messageCircle', async () => { await direct(user); close(); }),
+        profileAction('Remover amigo', 'userMinus', run('remove')),
+      );
+    } else if (relation?.status === 'pending') {
+      if (relation.to === state.me.id) {
+        options.push(profileAction('Aceitar solicitação', 'check', run('accept')),
+          profileAction('Recusar solicitação', 'x', run('decline')));
+      } else options.push(profileAction('Cancelar solicitação', 'x', run('cancel')));
+    } else options.push(profileAction('Adicionar amigo', 'userPlus', run('request')));
+    options.push(profileAction('Bloquear usuário', 'ban', run('block')));
+    return options;
   }
 
   function userRow(user, controls) {
     const row = el('div', 'vox-social-person');
     const details = el('div', 'vox-social-person-info');
     details.append(el('strong', '', user.name), el('small', '', '@' + user.username + ' · ' + (user.online ? 'Online' : 'Offline')));
-    row.append(avatar(user.name, false, user.online, user.avatar), details, ...controls);
+    const profile = bindUserContext(button('vox-social-person-profile', '', null), user);
+    profile.append(avatar(user.name, false, user.online, user.avatar), details);
+    row.append(profile, ...controls);
     return row;
   }
 
   async function direct(user) {
     const result = await request('conversations', {kind: 'direct', participants: [user.id]});
     if (!conversations.some(item => item.id === result.conversation.id)) conversations.unshift(result.conversation);
+    if (gid || settingsPage) $('home').click();
     open(result.conversation.id);
   }
 
@@ -195,7 +207,7 @@ const socialInterface = (() => {
 
   function directory(root) {
     const section = el('section', 'vox-social-directory');
-    const heading = {all: 'Amigos', online: 'Amigos online', requests: 'Solicitações', blocked: 'Bloqueados'};
+    const heading = {all: 'Amigos', requests: 'Solicitações', blocked: 'Bloqueados'};
     const title = el('h1', '', heading[filter]);
     title.tabIndex = -1;
     section.append(title);
@@ -243,8 +255,7 @@ const socialInterface = (() => {
       }
       if (!blocks.length) section.append(el('p', 'empty', loaded ? 'Nenhum usuário bloqueado.' : 'Carregando…'));
     } else {
-      const items = filter === 'requests' ? relationships.filter(item => item.status === 'pending') :
-        friends().filter(({user}) => filter !== 'online' || user.online);
+      const items = filter === 'requests' ? relationships.filter(item => item.status === 'pending') : friends();
       for (const {user, to, status} of items) {
         const controls = status === 'accepted' ? [
           action('Conversar', () => direct(user)),
@@ -602,7 +613,7 @@ const socialInterface = (() => {
       const time = el('time', '', date.toLocaleString('pt-BR', {dateStyle: 'short', timeStyle: 'short'}));
       time.dateTime = date.toISOString();
       const meta = el('div');
-      const profileName = author ? button('message-profile-name', name, () => showMember(author), 'Abrir perfil de ' + name) : el('strong', '', name);
+      const profileName = author ? bindUserContext(button('message-profile-name', name, null), author) : el('strong', '', name);
       meta.append(profileName, time);
       body.append(meta);
       if (message.text) body.append(el('p', '', message.text));
@@ -610,7 +621,7 @@ const socialInterface = (() => {
       if (attachment) body.append(attachment);
       const photo = avatar(name, false, author?.online, author?.avatar);
       if (author) {
-        const profile = button('message-profile-avatar', '', () => showMember(author), 'Abrir perfil de ' + name);
+        const profile = bindUserContext(button('message-profile-avatar', '', null), author);
         profile.setAttribute('aria-label', 'Abrir perfil de ' + name);
         profile.append(photo);
         row.append(profile, body);
@@ -641,7 +652,7 @@ const socialInterface = (() => {
       roster.replaceChildren(...(conversation?.participants || []).map(id => {
         const user = id === state.me.id ? state.me : users.get(id);
         const name = user?.name || 'Participante';
-        const row = el('div', 'member');
+        const row = user ? bindUserContext(button('member member-profile', '', null), user) : el('div', 'member');
         row.append(avatar(name, false, user?.online, user?.avatar), el('span', '', name));
         return row;
       }));

@@ -92,12 +92,13 @@ for (const database of ['', process.env.VOXORA_INFRA_TEST_DATABASE_URL].filter(x
     }
 
     const id = randomUUID();
+    const call = randomUUID();
     const controller = new AbortController();
     const events = await request('/api/events?client=' + id, token, {signal:controller.signal});
     assert.equal(events.status, 200);
     t.after(() => controller.abort());
-    await status(post('voice', token, {client:id, group, channel:voice}), 200);
-    await status(post('status', token, {client:id, screen:true, camera:true}), 200);
+    await status(post('voice', token, {client:id, call, group, channel:voice}), 200);
+    await status(post('status', token, {client:id, call, screen:true, camera:true}), 200);
     const metrics = await request('/api/admin/metrics', token);
     const sample = await metrics.json();
     assert.deepEqual(sample.users, {registered:3, online:1});

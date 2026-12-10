@@ -70,7 +70,8 @@ async function runIsolated(run, databaseUrl = '') {
 async function main() {
   const mode = process.argv[2];
   const scripts = {desktop:'desktop-parity.cjs', browser:'browser-smoke.cjs', social:'social-browser.cjs',
-    sounds:'notification-sounds.cjs', mobile:'mobile-browser.cjs', calls:'call-permissions.cjs'};
+    sounds:'notification-sounds.cjs', mobile:'mobile-browser.cjs', calls:'call-permissions.cjs',
+    'call-handoff':'call-handoff.cjs'};
   if (!Object.hasOwn(scripts, mode)) throw new Error('Choose ' + Object.keys(scripts).join(', '));
   const command = mode === 'desktop' ? require('../desktop/node_modules/electron') : process.execPath;
   const script = scripts[mode];

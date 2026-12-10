@@ -148,13 +148,17 @@ const {trackPage,launchOptions}=require('./browser-runtime.cjs');
   assert.equal(await pb.locator('.person-card .participant-volume, .profile-volume').count(),0);
   const person=pb.locator('.participant-profile').filter({hasText:'test_sender'}).first();
   await person.click({button:'right'});
-  const menu=pb.locator('.member-volume-menu');await menu.waitFor();
-  await menu.locator('input').fill('25');
+  const menu=pb.locator('#user-context-menu');await menu.waitFor();
+  await menu.getByRole('slider',{name:'Volume de test_sender'}).fill('25');
   await pb.keyboard.press('Escape');assert.equal(await menu.count(),0);
   await pb.waitForFunction(()=>{const p=[...peers.values()][0];const level=e=>e.gain?e.gain.gain.value:e.a.volume;return Math.abs(level(p.audioOutput[0])-.25)<.03&&Math.abs(level(p.audioOutput[1])-.75)<.03;});
   // Every existing listener receives one cue for the new participant, not for status updates.
   for(const p of [pa,pb])await p.evaluate(()=>{window.__joinCues=[];window.__joinOscillators=0;const play=playEffect;playEffect=(kind,delay)=>{if(kind==='participant-join')window.__joinCues.push(kind);return play(kind,delay);};const oscillator=micContext.createOscillator.bind(micContext);micContext.createOscillator=()=>{window.__joinOscillators++;return oscillator();};});
   const c=await browser.newContext({bypassCSP:true,permissions:['microphone'],viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+  // Exercise the Web Audio fallback used when mobile browsers ignore element volume changes.
+  await c.addInitScript(()=>{
+   Object.defineProperty(HTMLMediaElement.prototype,'volume',{configurable:true,get:()=>1,set:()=>{}});
+  });
   await api(c,'register',{username:'test_third',password:'test-only-1234'});
   await api(c,'invite',{code:g.code});
   await c.route('**/api/ice',route=>route.fulfill({json:{iceServers:[]}}));
@@ -175,6 +179,33 @@ const {trackPage,launchOptions}=require('./browser-runtime.cjs');
   await pc.getByRole('button',{name:'Assistir transmissão',exact:true}).click();
   await pa.waitForFunction(()=>[...peers.values()].filter(p=>p.pc.getTransceivers()[1]?.sender.track).length===2);
   await pc.waitForFunction(hasColoredVideo);
+  const senderOutputs=({silent,voiceLevel,screenLevel})=>{
+   const sender=voiceRoom()?.participants.find(member=>member.name==='test_sender');
+   const outputs=peers.get(sender?.id)?.audioOutput;
+   return outputs?.every(({a,gain},i)=>{
+    if(!a.srcObject?.getAudioTracks().length||(!nativeAudioVolume&&!gain))return false;
+    const level=i===0?voiceLevel:screenLevel;
+    return gain?Math.abs(gain.gain.value-(silent?0:level))<.03:
+     a.muted===silent&&Math.abs(a.volume-level)<.03;
+   });
+  };
+  await pc.waitForFunction(senderOutputs,{silent:false,voiceLevel:1,screenLevel:1});
+  assert.equal(await pc.evaluate(()=>nativeAudioVolume),false);
+  const localMute=speaker.getByRole('button',{name:'Silenciar áudio de test_sender'});
+  await localMute.click();
+  assert.equal(await localMute.getAttribute('aria-pressed'),'true');
+  await pb.waitForFunction(senderOutputs,{silent:true,voiceLevel:.25,screenLevel:.75});
+  assert.equal(await pc.evaluate(senderOutputs,{silent:false,voiceLevel:1,screenLevel:1}),true);
+  assert.equal(await pa.evaluate(()=>muted),false);
+  await localMute.click();
+  assert.equal(await localMute.getAttribute('aria-pressed'),'false');
+  await pb.waitForFunction(senderOutputs,{silent:false,voiceLevel:.25,screenLevel:.75});
+  const mobileMute=pc.locator('.person-card').filter({hasText:'test_sender'}).getByRole('button',{name:'Silenciar áudio de test_sender'});
+  await mobileMute.click();
+  await pc.waitForFunction(senderOutputs,{silent:true,voiceLevel:1,screenLevel:1});
+  assert.equal(await pb.evaluate(senderOutputs,{silent:false,voiceLevel:.25,screenLevel:.75}),true);
+  await mobileMute.click();
+  await pc.waitForFunction(senderOutputs,{silent:false,voiceLevel:1,screenLevel:1});
   await pc.getByRole('button',{name:'Parar de assistir',exact:true}).click();
   await pa.waitForFunction(()=>[...peers.values()].filter(p=>p.pc.getTransceivers()[1]?.sender.track).length===1);
   assert.equal(await pc.locator('.stream-card').count(),0);
@@ -186,6 +217,7 @@ const {trackPage,launchOptions}=require('./browser-runtime.cjs');
   await pa.locator('#camera').click();
   await pb.getByRole('button',{name:'Ver câmera',exact:true}).click();
   await pb.waitForFunction(()=>document.querySelector('.camera-video')?.videoWidth>0);
+  assert.deepEqual(await speaker.locator('.participant-media-badge').allTextContents(),['Microfone ligado','Câmera ligada','Transmitindo']);
   await pc.getByRole('button',{name:'Ver câmera',exact:true}).waitFor();
   assert.equal(await pc.locator('.camera-video').count(),0);
   await pa.waitForFunction(()=>[...peers.values()].filter(p=>p.pc.getTransceivers()[3]?.sender.track).length===1);
@@ -227,7 +259,7 @@ const {trackPage,launchOptions}=require('./browser-runtime.cjs');
   await pb.waitForFunction(()=>ready&&!reconnecting&&voiceRoom()?.participants.some(member=>member.id===client));
   await pb.waitForFunction(hasColoredVideo);
   console.log('WebRTC viewer recovered the call and non-black video after reconnecting.');
-  console.log('Call, screen sharing, independent volume, and participant entry audio passed.');
+  console.log('Call, screen sharing, independent volume, local mute, and participant entry audio passed.');
   await pc.locator('#leave').click();await pb.locator('#leave').click();await pa.locator('#leave').click();await pa.bringToFront();
   console.log('Real media quality measurements:',JSON.stringify(await pa.evaluate(require('./quality-media.cjs'))));
  }finally{await browser.close();}

@@ -1,7 +1,7 @@
-name: Voxora 1.6.0 candidate validation
+name: Voxora candidate validation
 on:
   push:
-    branches: [codex/voxora-1.6.0-rc, codex/voxora-1.6.0-release]
+    branches: [codex/voxora-1.6.0-rc, codex/voxora-1.6.0-release, voxora-1.6.1]
 permissions:
   contents: read
 jobs:
@@ -59,6 +59,9 @@ jobs:
       - name: Call permissions
         if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
         run: npm run test:calls
+      - name: Single-account call handoff
+        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
+        run: npm run test:call-handoff
       - name: Private conversations, images and presence
         if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
         run: npm run test:social-browser
@@ -93,6 +96,8 @@ jobs:
           npm audit --audit-level=high
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm audit --omit=dev
+      - name: Windows updater publisher policy
+        run: node qa/desktop-update-policy.cjs
       - run: npx --no-install install-electron
         working-directory: desktop
       - name: Shared frontend and media in Electron on Windows
@@ -103,9 +108,11 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: npm run dist
       - name: Install and uninstall on the isolated runner
+        id: installer
         shell: pwsh
         run: |
           $version = (Get-Content desktop/package.json -Raw | ConvertFrom-Json).version
+          "artifact_name=Voxora-Windows-${version}-candidate" >> $env:GITHUB_OUTPUT
           $installer = Get-Item "desktop/dist/Voxora-Setup-${version}.exe" -ErrorAction Stop
           $stream = $installer.OpenRead()
           try {
@@ -135,7 +142,7 @@ jobs:
           if (Test-Path -LiteralPath $app) { throw 'Voxora executable remains after uninstall' }
       - uses: actions/upload-artifact@v4
         with:
-          name: Voxora-Windows-1.6.0-candidate
+          name: ${{ steps.installer.outputs.artifact_name }}
           path: |
             desktop/dist/Voxora-Setup-*.exe
             desktop/dist/Voxora-Setup-*.exe.sha256

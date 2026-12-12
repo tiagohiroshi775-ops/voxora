@@ -97,6 +97,7 @@
 /* 1.6.1: comfortable mobile touch targets */
 .vox-attach-icon{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;min-width:44px;min-height:44px}
 .mobile-menu-close{display:none}
+.desktop-download{display:grid;place-items:center;min-height:44px;text-decoration:none}
 .toast{pointer-events:none}
 @media(max-width:680px){
  .rail{min-height:0;overflow-y:auto}

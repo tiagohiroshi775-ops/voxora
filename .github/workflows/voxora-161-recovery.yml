@@ -1,0 +1,41 @@
+name: Voxora 1.6.1 isolated Neon recovery
+
+on:
+  push:
+    branches: [codex/voxora-1.6.1-recovery-check]
+    paths:
+      - .github/workflows/voxora-161-recovery.yml
+      - qa/neon-recovery-smoke.cjs
+
+permissions:
+  contents: read
+
+concurrency:
+  group: voxora-161-neon-recovery
+  cancel-in-progress: false
+
+jobs:
+  recovery:
+    if: github.repository == 'tiagohiroshi775-ops/voxora' && github.ref == 'refs/heads/codex/voxora-1.6.1-recovery-check'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    environment: voxora-1.6.1-recovery
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Match the approved release code
+        run: |
+          git merge-base --is-ancestor e4d126c6ad8064aad0ae7a6ce6ffa31e902bb202 HEAD
+          git diff --exit-code e4d126c6ad8064aad0ae7a6ce6ffa31e902bb202 HEAD -- . \
+            ':(exclude).github/workflows/voxora-161-recovery.yml' \
+            ':(exclude)qa/neon-recovery-smoke.cjs'
+      - run: npm ci --ignore-scripts
+      - name: Verify startup and persistence on the isolated recovery branch
+        env:
+          VOXORA_RECOVERY_DATABASE_URL: ${{ secrets.VOXORA_RECOVERY_DATABASE_URL }}
+        run: node qa/neon-recovery-smoke.cjs

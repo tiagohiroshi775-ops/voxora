@@ -35,7 +35,7 @@ jobs:
             ':(exclude).github/workflows/voxora-161-recovery.yml' \
             ':(exclude)qa/neon-recovery-smoke.cjs'
       - run: npm ci --ignore-scripts
-      - name: Verify startup and persistence on the isolated recovery branch
+      - name: Verify startup and persistence on the restored Neon branch
         env:
           VOXORA_RECOVERY_DATABASE_URL: ${{ secrets.VOXORA_RECOVERY_DATABASE_URL }}
         run: node qa/neon-recovery-smoke.cjs

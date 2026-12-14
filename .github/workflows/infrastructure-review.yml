@@ -1,0 +1,42 @@
+name: Voxora 1.6 infrastructure review
+on:
+  push:
+    branches: [codex/voxora-1.6-infrastructure]
+permissions:
+  contents: read
+jobs:
+  infrastructure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: voxora_test
+          POSTGRES_PASSWORD: isolated-test-only
+          POSTGRES_DB: voxora_test
+        ports: [5432/tcp]
+        options: >-
+          --health-cmd "pg_isready -U voxora_test -d voxora_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts
+      - name: Test suite and disposable PostgreSQL restore
+        env:
+          VOXORA_INFRA_TEST_DATABASE_URL: postgresql://voxora_test:isolated-test-only@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/voxora_test
+          VOXORA_SOCIAL_TEST_DATABASE_URL: postgresql://voxora_test:isolated-test-only@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/voxora_test
+          BACKUP_TEST_DATABASE_URL: postgresql://voxora_test:isolated-test-only@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/voxora_test
+        run: |
+          npm test
+          node qa/backup-roundtrip.cjs
+      - run: npm audit --audit-level=high
+      - run: npx playwright install --with-deps chromium
+      - run: node qa/sse-reconnect.cjs

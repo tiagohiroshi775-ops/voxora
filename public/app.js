@@ -8,6 +8,7 @@ const watchedScreen=new Set(),watchedCamera=new Set(),speakingPeers=new Set();
 const watchQuality=new Map(),watchFps=new Map(),qualityFeedback=new Map(),personVolumes=new Map(),actualFps=new Map();
 const fpsOptions=['auto','30','60','90','120','144'];
 let reconnecting=false,reconnectEpoch=0,reconnectTimer=null,resumeInFlight=null,leaveInFlight=null;
+let eventRetryTimer=null,eventRetryDelay=1000;
 let effectContext;
 function playEffect(kind,delay=0){
  if(localStorage.getItem('voxora-effects')==='off')return;
@@ -107,14 +108,30 @@ function updateCallSoundRoster(snapshot){
  let index=0;for(const id of ids)if(!previous.ids.has(id))playEffect('participant-join',index++*.28);
 }
 function connect(){
+ clearTimeout(eventRetryTimer);eventRetryTimer=null;
  es?.close();ready=false;
  const source=new EventSource('/api/events?client='+encodeURIComponent(client));es=source;
- source.addEventListener('ready',()=>{if(es!==source)return;ready=true;$('connection-dot').classList.add('connected');$('connection-dot').title='Conectado';if(reconnecting)resumeCall();});
+ source.addEventListener('ready',()=>{if(es!==source)return;eventRetryDelay=1000;ready=true;$('connection-dot').classList.add('connected');$('connection-dot').title='Conectado';if(reconnecting)resumeCall();});
  source.addEventListener('state',e=>{if(es===source){const next=JSON.parse(e.data);updateCallSoundRoster(next);updateIncoming(next);setState(next);}});
  source.addEventListener('message-notice',()=>{if(es===source&&ready)notifySound('message');});
  source.addEventListener('call-invite',e=>{if(es===source&&ready)showIncoming(JSON.parse(e.data));});
  source.addEventListener('signal',e=>{if(es===source&&ready)receive(JSON.parse(e.data));});
- source.onerror=()=>{if(es!==source)return;connectionLost();};
+ source.onerror=()=>{
+  if(es!==source)return;
+  connectionLost();
+  // The browser retries interrupted streams, but stops after an HTTP rejection.
+  if(source.readyState!==EventSource.CLOSED||!navigator.onLine)return;
+  eventRetryTimer=setTimeout(async()=>{
+   eventRetryTimer=null;
+   if(es!==source||!state||!navigator.onLine)return;
+   try{await api('state');}
+   catch(e){
+    if(es===source&&(e.status===401||e.status===403)){location.reload();return;}
+   }
+   if(es===source&&state&&navigator.onLine)connect();
+  },eventRetryDelay);
+  eventRetryDelay=Math.min(eventRetryDelay*2,15000);
+ };
 }
 function connectionLost(){
  clearRing();callSoundRoster=null;
@@ -143,7 +160,7 @@ function resumeCall(){
   }catch(e){if(!valid())return;if([400,401,403,404].includes(e.status)||(e.status===409&&/cheio/i.test(e.message))){cleanupVoice();render();toast('Não foi possível voltar à chamada: '+e.message,true);}}
  })().finally(()=>{resumeInFlight=null;scheduleResume();});
 }
-window.addEventListener('offline',()=>{if(es){es.close();es=null;}connectionLost();});
+window.addEventListener('offline',()=>{clearTimeout(eventRetryTimer);eventRetryTimer=null;if(es){es.close();es=null;}connectionLost();});
 window.addEventListener('online',()=>{if(state&&!es)connect();else if(reconnecting&&ready)resumeCall();});
 async function start(s){if(window.voxoraFullscreen)unlockNotifications();state=s;loadVoicePrefs();gid=cid=null;$('auth').hidden=true;$('app').hidden=false;render();connect();if(pendingInvite){const code=pendingInvite;pendingInvite=null;clearInviteURL();joinGroup(code);}try{ice=await api('ice');}catch(e){toast('Configuração de mídia indisponível.',true);}}
 const [authCodeLabel,authCode]=settingsField('Código de autenticação ou recuperação','text','',{name:'code',autocomplete:'one-time-code',maxLength:32});authCodeLabel.hidden=true;authCode.disabled=true;$('auth-submit').before(authCodeLabel);

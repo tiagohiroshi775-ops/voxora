@@ -31,10 +31,13 @@ function connection() {
   check(secret, 'Secret VOXORA_RECOVERY_DATABASE_URL indisponível.');
   let url;
   try { url = new URL(secret); } catch { throw new CheckFailed('Secret de conexão inválido.'); }
-  check(['postgres:', 'postgresql:'].includes(url.protocol) && url.hostname === recoveryHost &&
-    ['', '5432'].includes(url.port) && url.pathname === '/neondb' && url.username && url.password &&
-    !url.hash && process.env.NODE_TLS_REJECT_UNAUTHORIZED !== '0',
-  'A conexão não aponta para o endpoint de recuperação esperado com TLS.');
+  check(['postgres:', 'postgresql:'].includes(url.protocol), 'Protocolo PostgreSQL inválido.');
+  check(url.hostname === recoveryHost, 'Hostname diferente do endpoint direto de recuperação; confira a branch e desative pooling.');
+  check(['', '5432'].includes(url.port), 'Porta de recuperação inválida.');
+  check(url.pathname === '/neondb', 'Nome do banco de recuperação inválido.');
+  check(url.username && url.password, 'Credencial de recuperação sem usuário ou senha.');
+  check(!url.hash, 'Fragmento inesperado na URL de recuperação.');
+  check(process.env.NODE_TLS_REJECT_UNAUTHORIZED !== '0', 'Verificação TLS desativada no ambiente.');
   check([...url.searchParams.keys()].every(key => ['sslmode', 'channel_binding'].includes(key)),
     'Parâmetros inesperados na conexão de recuperação.');
   url.searchParams.set('sslmode', 'verify-full');

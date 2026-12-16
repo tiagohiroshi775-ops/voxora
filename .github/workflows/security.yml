@@ -1,7 +1,7 @@
 name: Voxora security checks
 on:
   push:
-    branches: [voxora-1.5, voxora-1.6-social, voxora-1.6-interface]
+    branches: [voxora-1.5, voxora-1.6-social, voxora-1.6-interface, voxora-1.6.2-performance]
   workflow_dispatch:
 permissions:
   contents: read

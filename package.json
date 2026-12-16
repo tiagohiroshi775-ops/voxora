@@ -1,6 +1,6 @@
 {
   "name": "voxora",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "private": true,
   "description": "Grupos, chamadas de voz e compartilhamento de tela",
   "scripts": {
@@ -9,6 +9,7 @@
     "test:load": "node qa/infrastructure-load.cjs",
     "test:browser": "node qa/run-isolated.cjs browser",
     "test:calls": "node qa/run-isolated.cjs calls",
+    "test:call-handoff": "node qa/run-isolated.cjs call-handoff",
     "test:desktop": "node qa/run-isolated.cjs desktop",
     "test:social-browser": "node qa/run-isolated.cjs social",
     "test:sounds": "node qa/run-isolated.cjs sounds",

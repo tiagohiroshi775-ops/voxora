@@ -1,17 +1,29 @@
 'use strict';
-const {autoUpdater}=require('electron-updater');
-const {app,dialog}=require('electron');
+const {load}=require('js-yaml');
+
+function hasUpdatePublisher(config) {
+ try {
+  const publisher=load(config)?.publisherName;
+  const names=Array.isArray(publisher)?publisher:[publisher];
+  return names.length>0&&names.every(name=>typeof name==='string'&&name.trim().length>0);
+ } catch {
+  return false;
+ }
+}
+
 function initUpdates(win){
+ const {app,dialog}=require('electron');
  if(!app.isPackaged||process.platform!=='win32')return;
- autoUpdater.autoDownload=false;
- autoUpdater.autoInstallOnAppQuit=false;
- autoUpdater.allowPrerelease=false;
- autoUpdater.allowDowngrade=false;
  // Only accept releases signed by the installed publisher. Until a signing
  // identity is configured, do not download or execute an unsigned update.
  let config;
  try{config=require('node:fs').readFileSync(require('node:path').join(process.resourcesPath,'app-update.yml'),'utf8');}catch{return;}
- if(!/^publisherName:\s*(?:\S|\n\s+-\s+\S)/m.test(config))return;
+ if(!hasUpdatePublisher(config))return;
+ const {autoUpdater}=require('electron-updater');
+ autoUpdater.autoDownload=false;
+ autoUpdater.autoInstallOnAppQuit=false;
+ autoUpdater.allowPrerelease=false;
+ autoUpdater.allowDowngrade=false;
  let busy=false;
  autoUpdater.on('error',()=>{busy=false;console.warn('Voxora: não foi possível verificar a atualização.');});
  autoUpdater.on('update-not-available',()=>{busy=false;});
@@ -30,4 +42,4 @@ function initUpdates(win){
  const check=()=>{if(busy||win.isDestroyed())return;busy=true;autoUpdater.checkForUpdates().catch(()=>{busy=false;});};
  const start=setTimeout(check,10000),timer=setInterval(check,6*60*60*1000);win.once('closed',()=>{clearTimeout(start);clearInterval(timer);});
 }
-module.exports={initUpdates};
+module.exports={initUpdates,hasUpdatePublisher};

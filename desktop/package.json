@@ -1,6 +1,6 @@
 {
   "name": "voxora-desktop",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "description": "Voxora para Windows",
   "author": "Voxora",
   "main": "main.cjs",
@@ -45,7 +45,8 @@
     ]
   },
   "dependencies": {
-    "electron-updater": "^6.6.2"
+    "electron-updater": "^6.6.2",
+    "js-yaml": "4.3.2"
   },
   "overrides": {
     "minimatch@>=7 <11.0.8": "11.0.10",

@@ -134,7 +134,7 @@ async function main() {
     await socialMessage(chatGroup, 'Mensagens silenciadas');
     await expectNotes(guestPage, []);
     const hostClient = await hostPage.evaluate(() => client);
-    await api(host.context, 'voice', {client: hostClient, group: server.id, channel: voiceChannel});
+    await api(host.context, 'voice', {client: hostClient, call:'fixture-call-notification-host', group: server.id, channel: voiceChannel});
     const invite = () => api(host.context, 'call-invite', {
       client: hostClient, group: server.id, channel: voiceChannel, target: guest.id,
     });

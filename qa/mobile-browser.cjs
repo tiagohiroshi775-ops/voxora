@@ -25,17 +25,31 @@ async function fit(locator, label) {
   label + ' exceeds the ' + width + ' × ' + height + ' viewport: ' + JSON.stringify(bounds));
 }
 
+async function touchTarget(locator, label) {
+  await fit(locator, label);
+  const target = await locator.evaluate(element => {
+    const {x, y, width, height} = element.getBoundingClientRect();
+    return {width, height, reachable: element.contains(document.elementFromPoint(x + width / 2, y + height / 2))};
+  });
+  assert.ok(target.width >= 44 && target.height >= 44, label + ' needs a 44 px touch target');
+  assert.ok(target.reachable, label + ' is covered by another element');
+}
+
 async function composer(page, input, message) {
   await fit(input, 'message input');
+  const attach = button(page.locator('.composer'), 'Adicionar imagem');
+  await touchTarget(attach, 'attachment picker');
+  assert.equal(await attach.locator('svg').count(), 1);
+  assert.equal((await attach.textContent()).trim(), '');
   await input.fill(message);
   const send = button(page.locator('.composer'), 'Enviar');
-  await fit(send, 'send button');
+  await touchTarget(send, 'send button');
   await send.tap();
   await page.getByText(message, {exact:true}).waitFor();
 }
 
 async function installation(browser) {
-  const context = await browser.newContext(devices['iPhone 13']);
+  const context = await browser.newContext({...devices['iPhone 13'], viewport:portrait});
   try {
     const page = await context.newPage();
     await page.goto(origin);
@@ -43,6 +57,18 @@ async function installation(browser) {
     await page.getByRole('dialog').getByText(/No Safari, toque em Compartilhar/).waitFor();
     await button(page, 'Entendi').tap();
     await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller));
+    await post(context, 'register', {username:'mobile_qa_ios', password:'test-only-voxora-42'});
+    await page.reload();
+    await page.locator('#app').waitFor();
+    const menu = button(page, 'Navegação');
+    await touchTarget(menu, 'iPhone navigation');
+    await menu.tap();
+    const closeMenu = button(page, 'Fechar navegação');
+    await touchTarget(closeMenu, 'iPhone navigation dismissal');
+    await closeMenu.tap();
+    assert.equal(await menu.getAttribute('aria-expanded'), 'false');
+    await page.setViewportSize(landscape);
+    await touchTarget(page.locator('#rail-settings'), 'iPhone landscape settings');
     await context.setOffline(true);
     await page.reload({waitUntil:'domcontentloaded'});
     await page.getByRole('heading', {name:'Voxora está offline'}).waitFor();
@@ -78,6 +104,7 @@ async function main() {
     const server = state.groups[0];
     const textChannel = server.channels.find(channel => channel.type === 'text');
     const voiceChannel = server.channels.find(channel => channel.type === 'voice');
+    for (let i = 0; i < 8; i++) await post(mobile, 'groups', {name:'Servidor extra ' + (i + 1)});
     await post(mobile, 'invite', {code:server.code});
 
     const page = trackPage(await mobile.newPage(), 'mobile viewer');
@@ -106,6 +133,12 @@ async function main() {
     await page.locator('#connection-dot.connected').waitFor({state:'attached'});
     const menu = button(page, 'Navegação');
     const social = page.getByRole('navigation', {name:'Área social'});
+    await touchTarget(menu, 'navigation toggle');
+    await menu.tap();
+    const closeMenu = button(page, 'Fechar navegação');
+    await touchTarget(closeMenu, 'navigation dismissal');
+    await closeMenu.tap();
+    assert.equal(await menu.getAttribute('aria-expanded'), 'false');
     await menu.tap();
     await button(social, sender.me.name).tap();
     assert.equal(await menu.getAttribute('aria-expanded'), 'false');
@@ -115,6 +148,7 @@ async function main() {
     await composer(page, page.getByRole('textbox', {name:'Mensagem', exact:true}), 'Grupo móvel');
     await page.setViewportSize(landscape);
     await composer(page, page.getByRole('textbox', {name:'Mensagem', exact:true}), 'Grupo em paisagem');
+    await touchTarget(page.locator('#rail-settings'), 'landscape settings with a populated server list');
     await page.setViewportSize(portrait);
     await button(page, server.name).tap();
     await button(page.locator('#channels'), textChannel.name).tap();
@@ -124,8 +158,7 @@ async function main() {
     await button(page, 'Entrar na chamada').tap();
     await page.locator('#call-dock').waitFor();
     for (const id of ['mute', 'deafen', 'share', 'camera', 'voice-settings', 'leave']) {
-      await fit(page.locator('#' + id), id + ' call control');
-      assert.ok((await page.locator('#' + id).boundingBox()).height >= 44);
+      await touchTarget(page.locator('#' + id), id + ' call control');
     }
     await page.locator('#share').tap();
     await page.getByRole('status').getByText(/Compartilhamento de tela indisponível/).waitFor();

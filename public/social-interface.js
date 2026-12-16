@@ -104,23 +104,49 @@ const socialInterface = (() => {
   }
 
   async function relationship(id, operation) {
-    if (operation === 'block' && !confirm('Bloquear este usuário?')) return;
+    if (operation === 'block' && !confirm('Bloquear este usuário?')) return false;
     await request('relationships', {user: id, action: operation});
     queryResults = queryResults.filter(user => operation !== 'block' || user.id !== id);
     await refresh();
+    return true;
+  }
+
+  async function profileActions(user, close) {
+    if (!user?.id || user.id === state.me.id) return [];
+    const relations = loaded ? {relationships, blocks} : await request('relationships');
+    const relation = relations.relationships.find(item => item.user?.id === user.id);
+    const run = operation => async () => { if (await relationship(user.id, operation)) close(); };
+    if (relations.blocks.includes(user.id)) return [profileAction('Desbloquear', 'unlock', run('unblock'))];
+    const options = [];
+    if (relation?.status === 'accepted') {
+      options.push(
+        profileAction('Enviar mensagem privada', 'messageCircle', async () => { await direct(user); close(); }),
+        profileAction('Remover amigo', 'userMinus', run('remove')),
+      );
+    } else if (relation?.status === 'pending') {
+      if (relation.to === state.me.id) {
+        options.push(profileAction('Aceitar solicitação', 'check', run('accept')),
+          profileAction('Recusar solicitação', 'x', run('decline')));
+      } else options.push(profileAction('Cancelar solicitação', 'x', run('cancel')));
+    } else options.push(profileAction('Adicionar amigo', 'userPlus', run('request')));
+    options.push(profileAction('Bloquear usuário', 'ban', run('block')));
+    return options;
   }
 
   function userRow(user, controls) {
     const row = el('div', 'vox-social-person');
     const details = el('div', 'vox-social-person-info');
     details.append(el('strong', '', user.name), el('small', '', '@' + user.username + ' · ' + (user.online ? 'Online' : 'Offline')));
-    row.append(avatar(user.name, false, user.online, user.avatar), details, ...controls);
+    const profile = bindUserContext(button('vox-social-person-profile', '', null), user);
+    profile.append(avatar(user.name, false, user.online, user.avatar), details);
+    row.append(profile, ...controls);
     return row;
   }
 
   async function direct(user) {
     const result = await request('conversations', {kind: 'direct', participants: [user.id]});
     if (!conversations.some(item => item.id === result.conversation.id)) conversations.unshift(result.conversation);
+    if (gid || settingsPage) $('home').click();
     open(result.conversation.id);
   }
 
@@ -152,7 +178,7 @@ const socialInterface = (() => {
     const nav = el('nav', 'vox-social-nav');
     nav.setAttribute('aria-label', 'Área social');
     const incoming = relationships.filter(item => item.status === 'pending' && item.to === state.me.id).length;
-    for (const [key, label] of [['all', 'Amigos'], ['online', 'Online'], ['requests', 'Solicitações' + (incoming ? ' (' + incoming + ')' : '')], ['blocked', 'Bloqueados']]) {
+    for (const [key, label] of [['all', 'Amigos'], ['requests', 'Solicitações' + (incoming ? ' (' + incoming + ')' : '')], ['blocked', 'Bloqueados']]) {
       const option = action(label, () => {
         current = undefined;
         messages.clear();
@@ -167,15 +193,7 @@ const socialInterface = (() => {
     const head = el('div', 'channel-section');
     head.append(el('span', '', 'Conversas privadas'), action('Novo grupo', makeGroup, 'channel vox-social-new'));
     nav.append(head);
-    const unread = el('label', 'check-label');
-    const toggle = el('input');
-    toggle.type = 'checkbox';
-    toggle.checked = navOnlyUnread;
-    toggle.onchange = () => { navOnlyUnread = toggle.checked; delete node.dataset.socialSignature; renderSidebar(); };
-    unread.append(toggle, document.createTextNode('Apenas não lidas'));
-    nav.append(unread);
     for (const conversation of conversations) {
-      if (navOnlyUnread && !conversation.unread && current !== conversation.id) continue;
       const item = action(title(conversation), () => open(conversation.id), 'channel');
       const icon = artworkImage(conversation, 'icon');
       if (icon) item.prepend(icon);
@@ -190,7 +208,7 @@ const socialInterface = (() => {
 
   function directory(root) {
     const section = el('section', 'vox-social-directory');
-    const heading = {all: 'Amigos', online: 'Amigos online', requests: 'Solicitações', blocked: 'Bloqueados'};
+    const heading = {all: 'Amigos', requests: 'Solicitações', blocked: 'Bloqueados'};
     const title = el('h1', '', heading[filter]);
     title.tabIndex = -1;
     section.append(title);
@@ -238,8 +256,7 @@ const socialInterface = (() => {
       }
       if (!blocks.length) section.append(el('p', 'empty', loaded ? 'Nenhum usuário bloqueado.' : 'Carregando…'));
     } else {
-      const items = filter === 'requests' ? relationships.filter(item => item.status === 'pending') :
-        friends().filter(({user}) => filter !== 'online' || user.online);
+      const items = filter === 'requests' ? relationships.filter(item => item.status === 'pending') : friends();
       for (const {user, to, status} of items) {
         const controls = status === 'accepted' ? [
           action('Conversar', () => direct(user)),
@@ -320,7 +337,16 @@ const socialInterface = (() => {
       previewDialog = dialog;
       dialog.addEventListener('close', () => URL.revokeObjectURL(objectUrl), {once: true});
     });
-    form.prepend(action('Imagem', () => file.click()), file);
+    const attach = action('', () => file.click(), 'secondary vox-attach-icon');
+    attach.title = 'Adicionar imagem';
+    attach.setAttribute('aria-label', 'Adicionar imagem');
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    for (const [key, value] of Object.entries({viewBox:'0 0 24 24',width:'22',height:'22',fill:'none',stroke:'currentColor','stroke-width':'2','stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':'true'})) svg.setAttribute(key,value);
+    const shape = document.createElementNS(svg.namespaceURI,'path');
+    shape.setAttribute('d','M21 11v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8M3 16l5-5 5 5 3-3 5 5M19 3v6M16 6h6');
+    svg.append(shape);
+    attach.append(svg);
+    form.prepend(attach, file);
     file.onchange = () => {
       preview(file.files[0]);
       file.value = '';
@@ -588,12 +614,19 @@ const socialInterface = (() => {
       const time = el('time', '', date.toLocaleString('pt-BR', {dateStyle: 'short', timeStyle: 'short'}));
       time.dateTime = date.toISOString();
       const meta = el('div');
-      meta.append(el('strong', '', name), time);
+      const profileName = author ? bindUserContext(button('message-profile-name', name, null), author) : el('strong', '', name);
+      meta.append(profileName, time);
       body.append(meta);
       if (message.text) body.append(el('p', '', message.text));
       const attachment = attachmentView(message.attachment);
       if (attachment) body.append(attachment);
-      row.append(avatar(name, false, author?.online, author?.avatar), body);
+      const photo = avatar(name, false, author?.online, author?.avatar);
+      if (author) {
+        const profile = bindUserContext(button('message-profile-avatar', '', null), author);
+        profile.setAttribute('aria-label', 'Abrir perfil de ' + name);
+        profile.append(photo);
+        row.append(profile, body);
+      } else row.append(photo, body);
       return row;
     }));
     if (atEnd) history.scrollTop = history.scrollHeight;
@@ -620,7 +653,7 @@ const socialInterface = (() => {
       roster.replaceChildren(...(conversation?.participants || []).map(id => {
         const user = id === state.me.id ? state.me : users.get(id);
         const name = user?.name || 'Participante';
-        const row = el('div', 'member');
+        const row = user ? bindUserContext(button('member member-profile', '', null), user) : el('div', 'member');
         row.append(avatar(name, false, user?.online, user?.avatar), el('span', '', name));
         return row;
       }));
@@ -644,5 +677,5 @@ const socialInterface = (() => {
   });
 
   return {subscribe, render, refreshSoon, attachComposer, attachmentView, upload, artworkImage, serverArtwork,
-    isViewingConversation};
+    isViewingConversation, profileActions};
 })();

@@ -22,7 +22,7 @@ const twoFactorKey=()=>{const value=process.env.VOXORA_TOTP_KEY||'';if(!/^[a-f0-
 const pendingTotp=new Map();setInterval(()=>{for(const [uid,p] of pendingTotp)if(p.exp<Date.now())pendingTotp.delete(uid);},60000).unref();
 function requireSecond(u,code){if(!u.totp)return;const value=typeof code==='string'?code.trim():'';const recovery=crypto.createHash('sha256').update(value.toUpperCase()).digest('hex');const idx=(u.totp.recovery||[]).indexOf(recovery);if(idx>=0){u.totp.recovery.splice(idx,1);return;}const step=totp.verify(totp.unseal(u.totp.secret,twoFactorKey()),value,{lastStep:u.totp.lastStep});if(step===null)fail(401,'Código de autenticação inválido ou já utilizado.');u.totp.lastStep=step;}
 async function requirePassword(u,pass){if(typeof pass!=='string'||!pass||pass.length>128||!crypto.timingSafeEqual(await scryptPassword(pass,u.salt,64),Buffer.from(u.digest,'hex')))fail(401,'Senha atual incorreta.');}
-function revokeOthers(uid,key){for(const k of Object.keys(db.sessions))if(k!==key&&db.sessions[k].user===uid)delete db.sessions[k];for(const c of [...online.values()])if(c.uid===uid&&c.session!==key){remove(c);c.res.end();}}
+function revokeOthers(uid,key){for(const k of Object.keys(db.sessions))if(k!==key&&db.sessions[k].user===uid)delete db.sessions[k];activeCallOwner(uid);for(const c of [...online.values()])if(c.uid===uid&&c.session!==key){remove(c);c.res.end();}}
 const { promisify } = require('node:util');
 const scrypt = promisify(crypto.scrypt);
 const ROOT = path.join(__dirname,'public');
@@ -79,6 +79,27 @@ async function initStorage(){
   await save();
 }
 const online = new Map();
+// Keep the current call owner when its event stream reconnects.
+const callOwners = new Map();
+const displacedCallMessage = 'A chamada foi transferida para outro dispositivo.';
+function activeCallOwner(uid) {
+  const owner = callOwners.get(uid);
+  if (!owner || db.sessions[owner.session]?.exp > Date.now()) return owner;
+  callOwners.delete(uid);
+}
+function ownsCall(owner, client, call) {
+  return owner?.id===client.id && owner.session===client.session && owner.call===call;
+}
+function resetCall(client) {
+  client.room=null;
+  client.muted=false;
+  client.screen=false;
+  client.camera=false;
+}
+function rejectStaleCall(owner) {
+  if (owner) fail(409,displacedCallMessage,'CALL_DISPLACED');
+  fail(409,'A chamada não está mais ativa. Entre novamente.','CALL_ENDED');
+}
 const id = () => crypto.randomUUID();
 const code = () => { let c; do {c=crypto.randomBytes(5).toString('hex').toUpperCase()} while(db.groups.some(g=>g.code===c||g.channels.some(r=>r.code===c))); return c; };
 const hash = t => crypto.createHash('sha256').update(t).digest('hex');
@@ -98,6 +119,9 @@ async function save(changes = {}) {
     pruneSessionsAt = now + 60_000;
     for (const [key, session] of Object.entries(db.sessions)) {
       if (session.exp <= now) delete db.sessions[key];
+    }
+    for (const [uid, owner] of callOwners) {
+      if (!db.sessions[owner.session]) callOwners.delete(uid);
     }
   }
   if (!pool) {
@@ -136,7 +160,7 @@ async function getSocialImage(id, scope) {
   if (!scope) return image?.scope;
   if (image?.scope === scope) return {mime:image.mime, bytes:Buffer.from(image.bytes,'base64')};
 }
-function fail(status,msg){throw Object.assign(new Error(msg),{status});}
+function fail(status,msg,reason){throw Object.assign(new Error(msg),{status,reason});}
 function json(res,status,obj){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(obj));}
 function session(req){const token=(req.headers.cookie||'').match(/(?:^|;\s*)voxora=([a-f0-9]{64})(?=;|$)/)?.[1]; const key=token&&hash(token);const s=key&&db.sessions[key];return s&&s.exp>Date.now()?{user:usersById.get(s.user),key,token,secondFactor:s.secondFactor===true}:null;}
 function cookie(req,res,token){res.setHeader('Set-Cookie',`voxora=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000${process.env.RENDER==='true'||req.socket.encrypted||req.headers['x-forwarded-proto']==='https'?'; Secure':''}`);}
@@ -147,6 +171,19 @@ function member(g,u){return g.members.includes(u);}
 function accessible(c,u,g){return member(g,u)&&(!c.private||c.allowed.includes(u)||g.owner===u);}
 function findGroup(gid,u){const g=db.groups.find(x=>x.id===gid);if(!g||!member(g,u))fail(404,'Grupo não encontrado.');return g;}
 function findRoom(gid,cid,u){const g=findGroup(gid,u);const c=g.channels.find(x=>x.id===cid);if(!c||!accessible(c,u,g))fail(403,'Você não tem acesso a este canal.');return {g,c};}
+function callInviteRecipients(s, {group, channel, client, target}) {
+  const uid = s.user.id;
+  const {g,c} = findRoom(group, channel, uid);
+  const caller = online.get(client);
+  if (c.type !== 'voice' || !caller || !live(caller) || caller.uid !== uid ||
+      caller.session !== s.key || caller.room !== c.id || typeof target !== 'string' ||
+      target === uid || !accessible(c, target, g)) fail(403, 'Convite indisponível.');
+  const targets = canSeePresence(uid, target, db.social, true)
+    ? [...online.values()].filter(entry => entry.uid === target && entry.room !== c.id && live(entry))
+    : [];
+  if (!targets.length) fail(409, 'Participante offline ou já na chamada.');
+  return {g,c,caller,targets};
+}
 const snapshotViews = {ownView, userView, accessible, canSeePresence};
 const snapshotContext = () => snapshots.prepare(usersById, online, live, userView);
 function snapshot(uid, context = snapshotContext()) {
@@ -250,12 +287,22 @@ const server=http.createServer({headersTimeout:10_000, requestTimeout:20_000,
       return res.end(Buffer.from(target.avatarData, 'base64'));
     }
     if(p==='/api/state'&&method==='GET'){cookie(req,res,s.token);return json(res,200,snapshot(uid));}
+    if (p === '/api/call-invite' && method === 'GET') {
+      limit('call-invite-check:' + uid, 60, 60_000);
+      try {
+        callInviteRecipients(s, Object.fromEntries(url.searchParams));
+        return json(res, 200, {available: true});
+      } catch (error) {
+        if (![403, 404, 409].includes(error.status)) throw error;
+        return json(res, 200, {available: false});
+      }
+    }
     if(p==='/api/ice'&&method==='GET'){
       limit('ice:'+uid, 30, 60_000);
       return json(res,200,{iceServers:iceServers()});
     }
     if(p==='/api/events'&&method==='GET'){
-      const cid=clean(url.searchParams.get('client'),80);if(!/^[a-zA-Z0-9-]{10,80}$/.test(cid))fail(400,'Cliente inválido.');const old=online.get(cid);if(old&&old.uid!==uid)fail(409,'Cliente já conectado.');
+      const cid=clean(url.searchParams.get('client'),80);if(!/^[a-zA-Z0-9-]{10,80}$/.test(cid))fail(400,'Cliente inválido.');const old=online.get(cid);if(old&&(old.uid!==uid||(old.session!==s.key&&live(old))))fail(409,'Cliente já conectado.');
       limit('events:'+uid,30,60000);
       if(!old&&[...online.values()].filter(client=>client.uid===uid).length>=12)fail(429,'Muitas conexões abertas.');
       if(!old && online.size >= 512) fail(503,'Capacidade de conexões SSE atingida.');
@@ -273,6 +320,7 @@ const server=http.createServer({headersTimeout:10_000, requestTimeout:20_000,
       case '/api/delete-account':{
         limit('account:'+uid,8,60000);const current=typeof b.currentPassword==='string'?b.currentPassword:'';
         if(!current||current.length>128||!crypto.timingSafeEqual(await scryptPassword(current,s.user.salt,64),Buffer.from(s.user.digest,'hex')))fail(401,'Senha atual incorreta.');authorize(req);requireSecond(s.user,b.code);
+        callOwners.delete(uid);
         for(const c of [...online.values()])if(c.uid===uid){detach(c);c.res.end();}
         for(const g of db.groups){g.members=g.members.filter(m=>m!==uid);if(g.owner===uid)g.owner=g.members[0]||null;for(const c of g.channels){c.allowed=c.allowed.filter(m=>m!==uid);if(c.owner===uid)c.owner=g.owner;if(c.type==='text')for(const m of c.messages)if(m.user===uid){m.user=null;m.name='Conta excluída';}}}
         for(const k of Object.keys(db.sessions))if(db.sessions[k].user===uid)delete db.sessions[k];
@@ -286,23 +334,68 @@ const server=http.createServer({headersTimeout:10_000, requestTimeout:20_000,
         notifySocial(db.users.map(user=>user.id),'social-refresh',{});
         res.setHeader('Set-Cookie','voxora=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0');return json(res,200,{ok:true});
       }
-      case '/api/revoke-other-sessions': {limit('account:'+uid,8,60000);for(const k of Object.keys(db.sessions))if(k!==s.key&&db.sessions[k].user===uid)delete db.sessions[k];for(const c of [...online.values()])if(c.uid===uid&&c.session!==s.key){remove(c);c.res.end();}await save();break;}
-      case '/api/logout':delete db.sessions[s.key];await save();for(const c of [...online.values()])if(c.session===s.key){remove(c);c.res.end();}res.setHeader('Set-Cookie','voxora=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0');return json(res,200,{ok:true});
+      case '/api/revoke-other-sessions': {limit('account:'+uid,8,60000);revokeOthers(uid,s.key);await save();break;}
+      case '/api/logout':delete db.sessions[s.key];activeCallOwner(uid);await save();for(const c of [...online.values()])if(c.session===s.key){remove(c);c.res.end();}res.setHeader('Set-Cookie','voxora=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0');return json(res,200,{ok:true});
       case '/api/groups': {const name=clean(b.name,40);if(name.length<2)fail(400,'Nome do grupo muito curto.');if(db.groups.filter(g=>g.owner===uid).length>=30)fail(400,'Limite de grupos atingido.');const g={id:id(),name,owner:uid,code:code(),members:[uid],channels:[channel('geral','text',uid),channel('Cinema','voice',uid),channel('Resenha','voice',uid)]};db.groups.push(g);await save();result={group:g.id};break;}
       case '/api/invite': {limit('invite:'+uid,12,60000);const val=clean(b.code,32).toUpperCase();const g=db.groups.find(x=>x.code===val||x.channels.some(c=>c.code===val));if(!g)fail(404,'Código de convite inválido.');const c=g.channels.find(x=>x.code===val);if(!member(g,uid))g.members.push(uid);if(!g.owner){g.owner=uid;for(const ch of g.channels)if(!ch.owner)ch.owner=uid;}if(c&&!c.allowed.includes(uid))c.allowed.push(uid);await save();result={group:g.id,channel:c?.id};break;}
       case '/api/channels': {const g=findGroup(b.group,uid);const name=clean(b.name,40);if(name.length<2)fail(400,'Nome do canal muito curto.');if(g.channels.length>=50)fail(400,'Limite de canais atingido.');const c=channel(name,b.type==='text'?'text':'voice',uid,!!b.private);g.channels.push(c);await save();result={channel:c.id};break;}
       case '/api/message': {limit('msg:'+uid,30,10000);const {g,c}=findRoom(b.group,b.channel,uid);const msg=clean(b.text,2000);if(c.type!=='text'||!msg)fail(400,'Mensagem inválida.');const message={id:id(),user:uid,name:s.user.name,text:msg,time:Date.now()};c.messages.push(message);const evicted=c.messages.length>500?c.messages.shift():null;const image=evicted?.attachment;if(image)quotas.change(evicted.user,g.id,-image.size);await save({deleteImages:image?[image.id]:[]});for(const target of online.values())if(target.uid!==uid&&accessible(c,target.uid,g))emit(target,'message-notice',{group:g.id,channel:c.id,id:message.id});break;}
-      case '/api/voice': {const client=online.get(b.client);if(!client||client.uid!==uid||client.session!==s.key)fail(409,'Conexão em tempo real indisponível.');if(b.channel){const {c}=findRoom(b.group,b.channel,uid);if(c.type!=='voice')fail(400,'Canal inválido.');if([...online.values()].filter(x=>x.room===c.id&&x.id!==client.id).length>=6)fail(409,'Canal cheio (6 participantes no protótipo).');client.room=c.id;client.muted=!!b.muted;client.screen=false;client.camera=false;}else{client.room=null;client.screen=false;client.camera=false;}break;}
-      case '/api/status': {const client=online.get(b.client);if(!client||client.uid!==uid||client.session!==s.key||!client.room)fail(409,'Você não está em uma chamada.');if(typeof b.muted==='boolean')client.muted=b.muted;if(typeof b.screen==='boolean')client.screen=b.screen;if(typeof b.camera==='boolean')client.camera=b.camera;break;}
-      case '/api/call-invite': {limit('call-invite:'+uid,5,60000);const {g,c}=findRoom(b.group,b.channel,uid);const caller=online.get(b.client);if(c.type!=='voice'||!caller||caller.uid!==uid||caller.session!==s.key||caller.room!==c.id||typeof b.target!=='string'||b.target===uid||!accessible(c,b.target,g))fail(403,'Convite indisponível.');const targets=canSeePresence(uid,b.target,db.social,true)?[...online.values()].filter(x=>x.uid===b.target&&x.room!==c.id&&live(x)):[];if(!targets.length)fail(409,'Participante offline ou já na chamada.');const invite={group:g.id,channel:c.id,room:c.name,name:s.user.name,caller:caller.id,expires:Date.now()+30000};for(const target of targets)emit(target,'call-invite',invite);return json(res,200,{ok:true});}
-      case '/api/signal': {limit('signal:'+uid,600,60000);const a=online.get(b.client),z=online.get(b.to);if(!a||a.uid!==uid||a.session!==s.key||!a.room||!z||!live(z)||z.room!==a.room)fail(403,'Participante indisponível.');if(!b.signal||typeof b.signal!=='object')fail(400,'Sinal inválido.');emit(z,'signal',{from:a.id,signal:b.signal});return json(res,200,{ok:true});}
-      case '/api/delete-channel': {const {g,c}=findRoom(b.group,b.channel,uid);if(c.owner!==uid&&g.owner!==uid)fail(403,'Sem permissão.');if(g.channels.length===1)fail(400,'Mantenha pelo menos um canal.');for(const x of online.values())if(x.room===c.id){x.room=null;x.screen=false;x.camera=false;}const deleteImages=[];for(const m of c.messages)if(m.attachment){deleteImages.push(m.attachment.id);quotas.change(m.user,g.id,-m.attachment.size);}g.channels=g.channels.filter(x=>x.id!==c.id);await save({deleteImages});break;}
+      case '/api/voice': {
+        const client=online.get(b.client);
+        if(!client||client.uid!==uid||client.session!==s.key)fail(409,'Conexão em tempo real indisponível.');
+        const owner=activeCallOwner(uid);
+        if(!b.channel){
+          if(ownsCall(owner,client,b.call)){callOwners.delete(uid);resetCall(client);}
+          break;
+        }
+        if(typeof b.call!=='string'||!/^[a-zA-Z0-9-]{20,80}$/.test(b.call)){
+          fail(400,'Atualize o Voxora antes de entrar na chamada.');
+        }
+        if(b.resume===true&&(!ownsCall(owner,client,b.call)||owner.group!==b.group||owner.room!==b.channel)){
+          rejectStaleCall(owner);
+        }
+        const {g,c}=findRoom(b.group,b.channel,uid);
+        if(c.type!=='voice')fail(400,'Canal inválido.');
+        if([...online.values()].filter(x=>x.room===c.id&&x.uid!==uid&&live(x)).length>=6){
+          fail(409,'Canal cheio (6 participantes no protótipo).');
+        }
+        // Validate the destination before moving the account. No await in this transition.
+        if(owner && !ownsCall(owner,client,b.call)){
+          const displaced=online.get(owner.id);
+          if(displaced&&displaced!==client&&displaced.session===owner.session){
+            resetCall(displaced);
+            emit(displaced,'call-displaced',{call:owner.call});
+          }
+        }
+        callOwners.set(uid,{id:client.id,session:s.key,group:g.id,room:c.id,call:b.call});
+        client.room=c.id;client.muted=!!b.muted;client.screen=false;client.camera=false;
+        break;
+      }
+      case '/api/status': {
+        const client=online.get(b.client);
+        if(!client||client.uid!==uid||client.session!==s.key)fail(409,'Você não está em uma chamada.');
+        const owner=callOwners.get(uid);
+        if(!ownsCall(owner,client,b.call)||!client.room)rejectStaleCall(owner);
+        if(typeof b.muted==='boolean')client.muted=b.muted;
+        if(typeof b.screen==='boolean')client.screen=b.screen;
+        if(typeof b.camera==='boolean')client.camera=b.camera;
+        break;
+      }
+      case '/api/call-invite': {
+        limit('call-invite:' + uid, 5, 60_000);
+        const {g,c,caller,targets} = callInviteRecipients(s, b);
+        const invite = {group:g.id,channel:c.id,room:c.name,name:s.user.name,caller:caller.id,expires:Date.now()+30_000};
+        for (const target of targets) emit(target, 'call-invite', invite);
+        return json(res, 200, {ok: true});
+      }
+      case '/api/signal': {limit('signal:'+uid,600,60000);const a=online.get(b.client),z=online.get(b.to);if(!a||a.uid!==uid||a.session!==s.key||!a.room||!ownsCall(callOwners.get(uid),a,b.call)||!z||!live(z)||z.room!==a.room)fail(403,'Participante indisponível.');if(!b.signal||typeof b.signal!=='object')fail(400,'Sinal inválido.');emit(z,'signal',{from:a.id,signal:b.signal});return json(res,200,{ok:true});}
+      case '/api/delete-channel': {const {g,c}=findRoom(b.group,b.channel,uid);if(c.owner!==uid&&g.owner!==uid)fail(403,'Sem permissão.');if(g.channels.length===1)fail(400,'Mantenha pelo menos um canal.');for(const x of online.values())if(x.room===c.id)resetCall(x);for(const [account,owner] of callOwners)if(owner.room===c.id)callOwners.delete(account);const deleteImages=[];for(const m of c.messages)if(m.attachment){deleteImages.push(m.attachment.id);quotas.change(m.user,g.id,-m.attachment.size);}g.channels=g.channels.filter(x=>x.id!==c.id);await save({deleteImages});break;}
       default:fail(404,'Rota não encontrada.');
     }
     broadcast();return json(res,200,{ok:true,...result,state:snapshot(uid)});
   }
   if(method!=='GET'&&method!=='HEAD')fail(405,'Método inválido.');const files={'/':'index.html','/index.html':'index.html','/style.css':'style.css','/app.js':'app.js','/social-interface.js':'social-interface.js','/social-interface.css':'social-interface.css','/logo.svg':'logo.svg','/pitch-worklet.js':'pitch-worklet.js','/manifest.webmanifest':'manifest.webmanifest','/sw.js':'sw.js','/icon-192.png':'icon-192.png','/icon-512.png':'icon-512.png'};const name=files[p];if(!name)fail(404,'Página não encontrada.');const mime={html:'text/html; charset=utf-8',css:'text/css; charset=utf-8',js:'application/javascript; charset=utf-8',svg:'image/svg+xml',png:'image/png',webmanifest:'application/manifest+json'};res.writeHead(200,{'Content-Type':mime[name.split('.').pop()],'Cache-Control':'no-cache'});res.end(method==='HEAD'?undefined:await fs.promises.readFile(path.join(ROOT,name)));
-}catch(e){if(!res.headersSent&&!res.destroyed){if(e.retryAfter)res.setHeader('Retry-After',e.retryAfter);json(res,e.status||500,{error:e.status?e.message:'Erro interno do servidor.'});}else if(!res.writableEnded)res.end();if(!e.status)console.error(JSON.stringify({event:'request_failure',status:500,time:new Date().toISOString()}));}});
+}catch(e){if(!res.headersSent&&!res.destroyed){if(e.retryAfter)res.setHeader('Retry-After',e.retryAfter);json(res,e.status||500,{error:e.status?e.message:'Erro interno do servidor.',code:e.reason});}else if(!res.writableEnded)res.end();if(!e.status)console.error(JSON.stringify({event:'request_failure',status:500,time:new Date().toISOString()}));}});
 server.maxConnections=768;
 server.once('error', () => {
   console.error('Falha ao iniciar servidor.');

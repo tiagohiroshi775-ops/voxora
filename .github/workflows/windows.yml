@@ -25,20 +25,27 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm ci --ignore-scripts
         working-directory: desktop
+      - name: Require signed automatic updates
+        run: node qa/desktop-update-policy.cjs
       - run: npx --no-install install-electron
         working-directory: desktop
       - name: Test shared web frontend in Electron on Windows
         env:
           VOXORA_TEST_PORT: ${{ inputs.port || '0' }}
         run: npm run test:desktop
+      - name: Guard build paths against glob GHSA-c6wh-w8c3-cv3g
+        run: |
+          if ("$PWD$env:RUNNER_TEMP$env:TEMP" -match '[{}]') { throw 'Unsupported braces in build paths' }
       - run: npm run dist
         working-directory: desktop
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-      - name: Verify NSIS installer
+      - name: Install and uninstall on the isolated runner
+        id: installer
         shell: pwsh
         run: |
           $version = (Get-Content desktop/package.json -Raw | ConvertFrom-Json).version
+          "artifact_name=Voxora-Windows-${version}-candidate" >> $env:GITHUB_OUTPUT
           $installer = Get-Item "desktop/dist/Voxora-Setup-${version}.exe" -ErrorAction Stop
           $stream = $installer.OpenRead()
           try {
@@ -46,9 +53,31 @@ jobs:
               throw 'Installer is missing the Windows executable header'
             }
           } finally { $stream.Dispose() }
-          Get-FileHash -Algorithm SHA256 $installer.FullName
+          $hash = (Get-FileHash -Algorithm SHA256 $installer.FullName).Hash
+          $signature = (Get-AuthenticodeSignature -LiteralPath $installer.FullName).Status
+          Write-Output "Installer SHA256 $hash"
+          Write-Output "Installer Authenticode status $signature"
+          Set-Content -LiteralPath "$($installer.FullName).sha256" -Encoding ascii -Value "$($hash.ToLowerInvariant())  $($installer.Name)"
+
+          $installDir = Join-Path $env:RUNNER_TEMP "voxora-rc-install-$([guid]::NewGuid())"
+          $app = Join-Path $installDir 'Voxora.exe'
+          # Silent assisted NSIS setup skips the finish page and app launch.
+          $install = Start-Process -FilePath $installer.FullName -ArgumentList @('/S', '/currentuser', "/D=$installDir") -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "NSIS install exited $($install.ExitCode)" }
+          $uninstaller = Get-ChildItem -LiteralPath $installDir -Filter 'Uninstall *.exe' -File
+          if (@($uninstaller).Count -ne 1) { throw 'Expected one installed uninstaller' }
+          try {
+            if (!(Test-Path -LiteralPath $app -PathType Leaf)) { throw 'Voxora executable was not installed' }
+          } finally {
+            $uninstall = Start-Process -FilePath $uninstaller.FullName -ArgumentList @('/S', '/currentuser') -Wait -PassThru
+            if ($uninstall.ExitCode -ne 0) { throw "NSIS uninstall exited $($uninstall.ExitCode)" }
+          }
+          if (Test-Path -LiteralPath $app) { throw 'Voxora executable remains after uninstall' }
       - uses: actions/upload-artifact@v4
         with:
-          name: Voxora-Windows-installer
-          path: desktop/dist/Voxora-Setup-*.exe
+          name: ${{ steps.installer.outputs.artifact_name }}
+          path: |
+            desktop/dist/Voxora-Setup-*.exe
+            desktop/dist/Voxora-Setup-*.exe.sha256
           if-no-files-found: error
+          retention-days: 7

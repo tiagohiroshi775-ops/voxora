@@ -29,7 +29,26 @@
    freezes:counterDelta(current,previous,'freezeCount')
   };
  }
- const helpers=Object.freeze({nextAdaptation,sampleInbound});
+ function captureConstraints(mode,fps=60){
+  const gamer=mode==='gamer',rate=gamer?60:mode==='quality'?144:fps;
+  return {width:gamer?{ideal:1280,max:1280}:{ideal:3840},
+   height:gamer?{ideal:720,max:720}:{ideal:2160},frameRate:{ideal:rate,max:rate}};
+ }
+ function audienceRate(peers,profiles){
+  let rate=0;
+  for(const p of peers){
+   if(!p.wantScreen)continue;
+   const key=p.videoQuality==='auto'?p.adaptiveQuality||'auto':p.videoQuality;
+   rate=Math.max(rate,Number(p.videoFps)||profiles[key][1]);
+  }
+  return rate||30;
+ }
+ function sampleOutbound(row,prev){
+  const frames=counterDelta(row,prev,'framesEncoded'),time=counterDelta(row,prev,'totalEncodeTime');
+  const seconds=(row.timestamp-prev?.timestamp)/1000;
+  return {fps:frames===null?null:frames/seconds,encodeMs:frames&&time!==null?1000*time/frames:null};
+ }
+ const helpers=Object.freeze({captureConstraints,audienceRate,sampleOutbound,nextAdaptation,sampleInbound});
  if(typeof module==='object'&&module.exports)module.exports=helpers;
  else window.voxoraStreamPerformance=helpers;
 })();

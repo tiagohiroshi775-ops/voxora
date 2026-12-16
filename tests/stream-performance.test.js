@@ -27,3 +27,31 @@ test('inbound metrics use deltas, including zero FPS and optional counters',()=>
  assert.deepEqual(sampleInbound({...current,timestamp:1000},previous),{fps:null,kbps:null,dropped:null,freezes:null});
  assert.equal(sampleInbound({...current,framesDropped:1},previous).dropped,null);
 });
+const {captureConstraints,audienceRate,sampleOutbound}=require('../public/stream-performance.js');
+test('capture profiles limit gamer at source and retain high refresh in quality mode',()=>{
+ const gamer=captureConstraints('gamer',144);
+ assert.deepEqual([gamer.width.max,gamer.height.max,gamer.frameRate.max],[1280,720,60]);
+ const quality=captureConstraints('quality');
+ assert.deepEqual([quality.width.ideal,quality.height.ideal,quality.frameRate.max],[3840,2160,144]);
+ assert.equal(captureConstraints('auto').frameRate.max,60);
+});
+test('shared automatic capture follows the fastest active viewer and respects explicit ceilings',()=>{
+ const profiles={auto:[1080,60],480:[480,30]};
+ const a={wantScreen:true,videoQuality:'auto',videoFps:'auto'};
+ const b={...a,videoFps:'144'};
+ assert.equal(audienceRate([a,b],profiles),144);
+ b.wantScreen=false;
+ assert.equal(audienceRate([a,b],profiles),60);
+ a.adaptiveQuality='480';
+ assert.equal(audienceRate([a,b],profiles),30);
+ a.videoFps='24';
+ assert.equal(audienceRate([a,b],profiles),24);
+ assert.equal(audienceRate([],profiles),30);
+});
+test('outbound encode cost excludes stale samples and counter resets',()=>{
+ const a={id:'v',timestamp:1000,framesEncoded:10,totalEncodeTime:1};
+ const b={...a,timestamp:3000,framesEncoded:110,totalEncodeTime:2};
+ assert.deepEqual(sampleOutbound(b,a),{fps:50,encodeMs:10});
+ assert.deepEqual(sampleOutbound(b,null),{fps:null,encodeMs:null});
+ assert.deepEqual(sampleOutbound({...b,framesEncoded:0},a),{fps:null,encodeMs:null});
+});

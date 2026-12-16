@@ -139,7 +139,7 @@ async function applyVideoQuality(p){
 function reportQuality(id,video,card){
  const info=card.querySelector('.stream-quality-info');if(!info)return;
  const dimensions=video.videoHeight?video.videoWidth+' × '+video.videoHeight+' · ':'';
- const measured=actualFps.get(id);const kbps=peers.get(id)?.receivedKbps;const codec=peers.get(id)?.receivedCodec;const requestedQuality=watchQuality.get(id)||'auto',requestedFps=watchFps.get(id)||'auto';info.textContent='Solicitado: '+(requestedQuality==='auto'?'automático':requestedQuality+'p')+' / '+(requestedFps==='auto'?'FPS auto':requestedFps+' FPS')+' · Recebido: '+(dimensions||'resolução pendente · ')+(codec?codec+' · ':'')+(Number.isFinite(kbps)?Math.round(kbps)+' kb/s · ':'')+(Number.isFinite(measured)?Math.round(measured)+' FPS · ':'FPS medindo · ')+(qualityFeedback.get(id)||'Automático; depende da rede');
+ const measured=actualFps.get(id);const kbps=peers.get(id)?.receivedKbps;const codec=peers.get(id)?.receivedCodec;const diagnostics=peers.get(id)?.receiveDiagnostics;const requestedQuality=watchQuality.get(id)||'auto',requestedFps=watchFps.get(id)||'auto';info.textContent='Solicitado: '+(requestedQuality==='auto'?'automático':requestedQuality+'p')+' / '+(requestedFps==='auto'?'FPS auto':requestedFps+' FPS')+' · Recebido: '+(dimensions||'resolução pendente · ')+(codec?codec+' · ':'')+(Number.isFinite(kbps)?Math.round(kbps)+' kb/s · ':'')+(Number.isFinite(measured)?Math.round(measured)+' FPS decodificados · ':'FPS medindo · ')+(Number.isFinite(diagnostics?.dropped)?diagnostics.dropped+' quadros descartados na amostra · ':'')+(Number.isFinite(diagnostics?.freezes)?diagnostics.freezes+' congelamentos na amostra · ':'')+(qualityFeedback.get(id)||'Automático; depende da rede');
 }
 async function requestVideoSettings(id){
  qualityFeedback.set(id,'Aguardando transmissor…');refreshQualityInfo(id);
@@ -186,13 +186,9 @@ async function sampleScreen(p,video){
  const previous=p.frameSample,now=performance.now();
  if(row){
   p.receivedCodec=reports.get(row.codecId)?.mimeType?.split('/')[1];
-  let fps=row.framesPerSecond;
-  if(previous?.id===row.id&&row.timestamp>previous.timestamp){
-   const seconds=(row.timestamp-previous.timestamp)/1000;
-   if(row.framesDecoded>=previous.framesDecoded)fps=(row.framesDecoded-previous.framesDecoded)/seconds;
-   if(row.bytesReceived>=previous.bytesReceived)p.receivedKbps=(row.bytesReceived-previous.bytesReceived)*8/seconds/1000;
-  }
-  if(Number.isFinite(fps))actualFps.set(id,Math.max(0,fps));
+  const metrics=window.voxoraStreamPerformance.sampleInbound(row,previous);
+  p.receiveDiagnostics=metrics;p.receivedKbps=metrics.kbps;
+  if(Number.isFinite(metrics.fps))actualFps.set(id,metrics.fps);else actualFps.delete(id);
   if((row.framesDecoded||0)>0&&(!previous||row.id!==previous.id||row.framesDecoded>previous.framesDecoded)){
    p.lastScreenFrame=now;
    p.screenRecoveryMessage='';
@@ -216,25 +212,37 @@ async function sampleScreen(p,video){
  if(notice){notice.textContent=p.screenRecoveryMessage||'';notice.hidden=!p.screenRecoveryMessage;}
 }
 async function adaptScreen(p){
- const sender=p.pc.getTransceivers()[1]?.sender;
- if(p.videoQuality!=='auto'||!sender?.track)return;
+ const sender=p.pc.getTransceivers()[1]?.sender,track=sender?.track;
+ if(p.videoQuality!=='auto'||!track){p.adaptation=null;p.adaptiveQuality='auto';p.adaptationTrack=null;return;}
+ if(p.adaptationTrack!==track){p.adaptation=null;p.adaptiveQuality='auto';p.adaptationTrack=track;}
+ const revision=p.qualityRevision;
  const reports=await sender.getStats();
- if(!activePeer(p)||p.videoQuality!=='auto')return;
+ if(!activePeer(p)||!p.wantScreen||p.videoQuality!=='auto'||sender.track!==track||p.qualityRevision!==revision)return;
  const row=[...reports.values()].find(r=>r.type==='outbound-rtp'&&(r.kind||r.mediaType)==='video');
  if(!row)return;
- p.bandwidthSamples=row.qualityLimitationReason==='bandwidth'?Math.min(3,(p.bandwidthSamples||0)+1):Math.max(0,(p.bandwidthSamples||0)-1);
- const quality=p.bandwidthSamples>=2?'720':p.bandwidthSamples===0?'auto':p.adaptiveQuality;
- if(quality&&quality!==p.adaptiveQuality){
-  p.adaptiveQuality=quality;
-  enqueuePeer(p,()=>applyVideoQuality(p));
+ p.adaptation=window.voxoraStreamPerformance.nextAdaptation(p.adaptation,row.qualityLimitationReason);
+ const quality=p.adaptation.quality;
+ if(quality!==p.adaptiveQuality){
+  await enqueuePeer(p,async()=>{
+   if(!p.wantScreen||p.videoQuality!=='auto'||sender.track!==track||p.qualityRevision!==revision)return;
+   const previous=p.adaptiveQuality;p.adaptiveQuality=quality;
+   if(!await applyVideoQuality(p)){p.adaptiveQuality=previous;p.adaptation={quality:previous,bad:0,good:0};}
+  });
  }
+}
+async function pollStreamPerformance(p,video){
+ if(p.performanceBusy)return;
+ p.performanceBusy=true;
+ try{
+  if(video&&watchedScreen.has(p.id))await sampleScreen(p,video).catch(()=>{});
+  if(activePeer(p)&&!reconnecting&&p.wantScreen)await adaptScreen(p).catch(()=>{});
+ }finally{p.performanceBusy=false;}
 }
 setInterval(()=>{
  if(!voice||reconnecting)return;
  for(const [id,p] of peers){
   const video=document.querySelector('.stream-card[data-peer="'+CSS.escape(id)+'"] video');
-  if(video&&watchedScreen.has(id))sampleScreen(p,streamViewer?.source===video?streamViewer.video:video).catch(()=>{});
-  if(p.wantScreen)adaptScreen(p).catch(()=>{});
+  if((video&&watchedScreen.has(id))||p.wantScreen)pollStreamPerformance(p,video&&streamViewer?.source===video?streamViewer.video:video).catch(()=>{});
  }
 },2000);
 function refreshQualityInfo(id){for(const controls of document.querySelectorAll('.stream-player-controls')){if(controls.dataset.peer!==id)continue;controls.querySelector('select[aria-label="Qualidade da transmissão"]').value=watchQuality.get(id)||'auto';controls.querySelector('select[aria-label="Taxa de quadros da transmissão"]').value=watchFps.get(id)||'auto';const video=controls.parentElement.querySelector('video');if(video)reportQuality(id,video,controls);}}
@@ -442,7 +450,7 @@ function chooseWatch(id,kind,enabled){
  if(p){
   if(kind==='screen'){
    p.lastScreenFrame=performance.now();p.screenAttempts=0;p.screenRecoveryMessage='';
-   p.frameSample=null;p.receivedKbps=null;p.receivedCodec=null;actualFps.delete(id);
+   p.frameSample=null;p.receivedKbps=null;p.receivedCodec=null;p.receiveDiagnostics=null;actualFps.delete(id);
   }
   applyRemoteVolume(p,id);
  }
@@ -889,7 +897,7 @@ async function setTracks(p){
   if(index>=mediaSlots.length)break;
   if(t.direction!=='sendrecv')t.direction='sendrecv';
   const track=tracks[index]?.readyState==='live'?tracks[index]:null;
-  if(t.sender.track!==track)await t.sender.replaceTrack(track);
+  if(t.sender.track!==track){await t.sender.replaceTrack(track);if(index===1){p.adaptation=null;p.adaptiveQuality='auto';p.adaptationTrack=track;p.qualityRevision=(p.qualityRevision||0)+1;}}
  }
  await applyVideoQuality(p);
 }
@@ -1058,6 +1066,8 @@ function receive({from,signal}){
   }else if(signal.restartIce===true&&client<from){
    if(pc.connectionState!=='connected')scheduleIceRecovery(p,0);
   }else if(Object.hasOwn(qualityProfiles,signal.videoQuality)){
+   p.qualityRevision=(p.qualityRevision||0)+1;
+   p.adaptation=null;p.adaptiveQuality='auto';
    p.videoQuality=signal.videoQuality;
    p.videoFps=fpsOptions.includes(signal.videoFps)?signal.videoFps:'auto';
    const applied=await applyVideoQuality(p);

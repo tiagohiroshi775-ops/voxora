@@ -1,6 +1,6 @@
 {
   "name": "voxora-desktop",
-  "version": "1.6.1",
+  "version": "1.6.2",
   "description": "Voxora para Windows",
   "author": "Voxora",
   "main": "main.cjs",
@@ -50,7 +50,8 @@
   },
   "overrides": {
     "minimatch@>=7 <11.0.8": "11.0.10",
-    "tar@^7": "8.1.0"
+    "tar@^7": "8.1.0",
+    "semver@~7.7.3": "7.8.6"
   },
   "engines": {
     "node": ">=22.12.0"

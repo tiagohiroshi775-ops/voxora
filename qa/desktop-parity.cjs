@@ -4,6 +4,8 @@ const {app,screen}=require('electron');
 app.commandLine.appendSwitch('use-fake-device-for-media-stream');
 app.commandLine.appendSwitch('use-fake-ui-for-media-stream');
 const {startDesktop}=require('../desktop/runtime.cjs');
+const {version}=require('../desktop/package.json');
+assert.equal(version,require('../package.json').version);
 const origin=process.env.VOXORA_TEST_ORIGIN;
 app.setPath('userData', process.env.VOXORA_TEST_PROFILE);
 app.on('render-process-gone', (_event, _contents, details) => {
@@ -17,8 +19,8 @@ async function waitFor(fn,timeout=12000,label='condition'){const end=Date.now()+
  assert.ok(win&&!win.isDestroyed());
  const wc=win.webContents;
  assert.equal(wc.getURL(),origin+'/');
- const page=await wc.executeJavaScript(`({title:document.title,script:document.querySelector('script[src*="app.js"]')?.getAttribute('src'),style:document.querySelector('link[href*="style.css"]')?.getAttribute('href'),bridge:typeof window.voxoraFullscreen?.native,app:!!document.getElementById('app'),social:typeof socialInterface?.render, socialStyle:!!document.querySelector('link[href="/social-interface.css?v=1.6.1"]')?.sheet})`);
- assert.equal(page.script,'/app.js?v=1.6.1');assert.equal(page.social,'function');assert.ok(page.socialStyle);assert.equal(page.style,'/style.css?v=1.6.1');assert.equal(page.bridge,'function');assert.ok(page.app);
+ const page=await wc.executeJavaScript(`({title:document.title,script:document.querySelector('script[src*="app.js"]')?.getAttribute('src'),style:document.querySelector('link[href*="style.css"]')?.getAttribute('href'),bridge:typeof window.voxoraFullscreen?.native,app:!!document.getElementById('app'),social:typeof socialInterface?.render, socialStyle:!!document.querySelector('link[href="/social-interface.css?v=${version}"]')?.sheet})`);
+ assert.equal(page.script,'/app.js?v='+version);assert.equal(page.social,'function');assert.ok(page.socialStyle);assert.equal(page.style,'/style.css?v='+version);assert.equal(page.bridge,'function');assert.ok(page.app);
  win.focus();wc.focus();
  await waitFor(()=>win.isFocused()&&wc.isFocused(),12000,'window accepts pointer input');
  const normal=win.getBounds();

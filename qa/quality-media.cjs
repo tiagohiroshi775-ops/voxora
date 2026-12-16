@@ -44,8 +44,11 @@ module.exports=async function verifyQualityMedia(){
    assert(enc.maxBitrate>0,'missing bitrate ceiling');return enc;};
   const stats=async()=>[...(await rx.getStats()).values()].find(x=>x.type==='inbound-rtp'&&(x.kind||x.mediaType)==='video'&&x.framesDecoded>0);
   const dimensions=async(w,h)=>await wait(async()=>{const s=await stats();return s&&Math.abs(s.frameWidth-w)<=2&&s.frameHeight===h&&Math.abs(video.videoWidth-w)<=2&&video.videoHeight===h?s:null;},'decoded '+w+'x'+h);
-  const measure=async(ms=3500)=>{const a=await wait(stats,'decoded frames');await pause(ms);const b=await stats();assert(b&&b.timestamp>a.timestamp&&b.framesDecoded>=a.framesDecoded,'invalid decoded counters');return (b.framesDecoded-a.framesDecoded)*1000/(b.timestamp-a.timestamp);};
-  return {set,dimensions,measure,stats,close:()=>{tx.close();rx.close();video.srcObject=null;}};
+  let sample;const measure=async(ms=3500)=>{const a=await wait(stats,'decoded frames');await pause(ms);const b=await stats();assert(b&&b.timestamp>a.timestamp&&b.framesDecoded>=a.framesDecoded,'invalid decoded counters');const reports=await rx.getStats();
+   const pair=[...reports.values()].find(r=>r.type==='candidate-pair'&&r.nominated);
+   sample={kbps:8*(b.bytesReceived-a.bytesReceived)/(b.timestamp-a.timestamp),dropped:b.framesDropped-a.framesDropped,freezes:b.freezeCount-a.freezeCount,rttMs:pair?.currentRoundTripTime*1000,decodeMs:1000*(b.totalDecodeTime-a.totalDecodeTime)/(b.framesDecoded-a.framesDecoded)};
+   return (b.framesDecoded-a.framesDecoded)*1000/(b.timestamp-a.timestamp);};
+  return {sample:()=>sample,set,dimensions,measure,stats,close:()=>{tx.close();rx.close();video.srcObject=null;}};
  }
  try{
   const uhd=await source(3840,2160,15);
@@ -58,10 +61,10 @@ module.exports=async function verifyQualityMedia(){
   main.close();other.close();uhd.track.stop();
   const fast=await source(320,180,144,true),fps=await pair(fast.track);
   await fps.set('2160','30',1);await fps.dimensions(320,180);await pause(1500);const low=await fps.measure();
-  const started=performance.now(),before=fast.count();await fps.set('2160','144',1);await pause(2500);const high=await fps.measure(4500),sourceRate=(fast.count()-before)*1000/(performance.now()-started);
+  const started=performance.now(),before=fast.count();await fps.set('2160','144',1);await pause(2500);const high=await fps.measure(4500),highSample=fps.sample(),sourceRate=(fast.count()-before)*1000/(performance.now()-started);
   assert(low>=10&&low<=36,'30 FPS did not constrain decoded frame rate: '+low);
   assert(high>low+8&&high>=40,'144 FPS setting did not increase decoded frame rate: '+JSON.stringify({low,high,sourceRate}));
   await fps.set('2160','30',1);await pause(1500);const restored=await fps.measure();assert(restored<=36&&restored<high-8,'FPS did not decrease again');
-  return {decoded4k:[got4k.frameWidth,got4k.frameHeight],independentViewer:[independent.frameWidth,independent.frameHeight],bitrate4k:full.maxBitrate,sourceFps:sourceRate,decoded30:low,decoded144:high,decoded30Restored:restored,actual144Observed:high>=130};
+  return {highSample,decoded4k:[got4k.frameWidth,got4k.frameHeight],independentViewer:[independent.frameWidth,independent.frameHeight],bitrate4k:full.maxBitrate,sourceFps:sourceRate,decoded30:low,decoded144:high,decoded30Restored:restored,actual144Observed:high>=130};
  }finally{for(const stop of active.reverse())try{stop();}catch{}}
 };

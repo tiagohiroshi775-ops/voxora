@@ -18,3 +18,19 @@ Branch isolada; não modificar produção, backups, credenciais ou política de 
 
 ## Testes desta frente
 Unitários da histerese e métricas; sintaxe JS. Suite completa/loopback real e testes em Windows físico ainda necessários.
+
+## Captura e diagnóstico nesta branch
+
+Em Voz e microfone, o modo vale para a próxima captura. Automático começa em 60 FPS e ajusta a taxa a cada 2 s pelo maior pedido ativo (30 sem espectadores). Gamer limita a origem a 720p60 e cada envio a 2,5 Mb/s. Qualidade pede até 4K/144. Os limites individuais do espectador continuam valendo. A negociação de codecs e a aceleração ficam a cargo do Chromium. Passe o mouse sobre AO VIVO na prévia local para consultar estatísticas por envio. No receptor, o menu mostra também jitter e estimativa de FPS exibidos quando disponíveis.
+
+### Comparação exploratória
+
+Na raiz, execute VOXORA_TEST_CHROMIUM=/usr/bin/chromium node qa/stream-codec.cjs com base, auto ou gamer como argumento para isolar uma configuração. Uma amostra de 5 s por perfil em Linux, Chromium sem janela, canvas animado e WebCodecs VP8. Base reproduz os limites de captura da tag v1.6.1. O teste descarta entradas com três quadros na fila. Latência média da entrada do encoder à saída do decoder.
+
+| Perfil | Fonte | FPS capturados / decodificados | kb/s | ms | Descartes na fila |
+|---|---|---|---|---|---|
+| Base | 1600×900 | 56,8 / 53,0 | 137 | 27,1 | 19 |
+| Automático inicial | 1600×900 | 55,8 / 55,0 | 148 | 21,3 | 4 |
+| Gamer | 1280×720 | 55,6 / 55,6 | 102 | 11,4 | 0 |
+
+Amostras curtas, conteúdo simples e resoluções diferentes. Sem inferência de ganho no aplicativo. O teste exclui captura do SO, WebRTC, rede e jogo. A política de UDP do Chromium gerenciado impediu o loopback sem servidores ICE. Validar a matriz física acima, incluindo recursos por processo, retomada após tela cheia, mudança de FPS com dois espectadores e aceleração efetiva.

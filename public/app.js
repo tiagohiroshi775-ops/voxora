@@ -1594,5 +1594,5 @@ window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installProm
 window.addEventListener('appinstalled',()=>{installPrompt=null;document.querySelectorAll('[data-install]').forEach(e=>e.hidden=true);});
 async function installVoxora(){if(installPrompt){const prompt=installPrompt;installPrompt=null;await prompt.prompt();return;}const ios=/iPhone|iPad|iPod/.test(navigator.userAgent)||navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1;modal('Instalar Voxora',ios?'No Safari, toque em Compartilhar e em Adicionar à Tela de Início.':'No Chrome ou Edge, abra o menu e escolha Instalar aplicativo ou Adicionar à tela inicial.',[],'Entendi',async()=>{});}
 $('install-voxora').onclick=safe(installVoxora);$('auth-install').onclick=safe(installVoxora);
-if(matchMedia('(display-mode: standalone)').matches||navigator.standalone||window.voxoraFullscreen)document.querySelectorAll('[data-install]').forEach(e=>e.hidden=true);
-if('serviceWorker' in navigator&&!window.voxoraFullscreen)navigator.serviceWorker.register('/sw.js').catch(()=>{});
+if(navigator.userAgent.includes('VoxoraAndroidPreview/')||matchMedia('(display-mode: standalone)').matches||navigator.standalone||window.voxoraFullscreen)document.querySelectorAll('[data-install]').forEach(e=>e.hidden=true);
+if('serviceWorker' in navigator&&!window.voxoraFullscreen&&!navigator.userAgent.includes('VoxoraAndroidPreview/'))navigator.serviceWorker.register('/sw.js').catch(()=>{});

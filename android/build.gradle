@@ -11,3 +11,14 @@ android {
     }
 }
 dependencies { implementation 'io.github.webrtc-sdk:android:137.7151.04' }
+
+// Bundle only the reviewed UI. API requests still go to the HTTPS service.
+def stageWeb = tasks.register('stageWeb', Sync) {
+    from('../public') {
+        include 'index.html', 'style.css', 'social-interface.css', 'social-interface.js',
+                'stream-performance.js', 'share-source.js', 'app.js'
+    }
+    into(layout.buildDirectory.dir('generated/previewWeb'))
+}
+android.sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/previewWeb'))
+tasks.named('preBuild').configure { dependsOn(stageWeb) }

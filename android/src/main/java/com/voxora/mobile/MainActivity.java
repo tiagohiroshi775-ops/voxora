@@ -29,16 +29,34 @@ public final class MainActivity extends Activity {
    return insets;
   });
   WebSettings prefs=web.getSettings();
+  prefs.setUserAgentString(prefs.getUserAgentString()+" VoxoraAndroidPreview/1");
   prefs.setJavaScriptEnabled(true);
   prefs.setDomStorageEnabled(true);
   prefs.setAllowFileAccess(false);
   prefs.setAllowContentAccess(false);
   prefs.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
   web.setWebViewClient(new WebViewClient(){
+   public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
+    Uri url=r.getUrl();
+    if(!trusted(url)||!"GET".equals(r.getMethod()))return null;
+    String path=url.getEncodedPath();
+    if("/".equals(path))path="/index.html";
+    if(!Arrays.asList("/index.html","/app.js","/share-source.js","/stream-performance.js",
+      "/social-interface.js","/style.css","/social-interface.css").contains(path))return null;
+    String mime=path.endsWith(".html")?"text/html":path.endsWith(".css")?"text/css":"text/javascript";
+    Map<String,String> headers=new HashMap<>();
+    headers.put("Cache-Control","no-store");
+    headers.put("X-Content-Type-Options","nosniff");
+    headers.put("Permissions-Policy","microphone=(self), camera=(self), display-capture=(self)");
+    headers.put("Content-Security-Policy","default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'");
+    try {
+     return new WebResourceResponse(mime,"UTF-8",200,"OK",headers,getAssets().open(path.substring(1)));
+    }catch(java.io.IOException e){return new WebResourceResponse("text/plain","UTF-8",404,"Missing asset",headers,null);}
+   }
    public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return !trusted(r.getUrl());}
    public void onPageStarted(WebView v,String url,android.graphics.Bitmap icon){reset();}
    public void onPageFinished(WebView v,String url){
-    if(channel!=null||!trusted(Uri.parse(url))||!url.equals(v.getUrl()))return;
+    if(channel!=null||!(ORIGIN+"/").equals(url)||!trusted(Uri.parse(url))||!url.equals(v.getUrl()))return;
     WebMessagePort[] ports=v.createWebMessageChannel();
     channel=ports[0];
     channel.setWebMessageCallback(new WebMessagePort.WebMessageCallback(){

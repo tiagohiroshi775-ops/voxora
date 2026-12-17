@@ -3,11 +3,11 @@ android {
     namespace 'com.voxora.mobile'
     compileSdk 35
     defaultConfig {
-        applicationId 'com.voxora.mobile.preview3'
+        applicationId 'com.voxora.mobile.preview4'
         minSdk 29
         targetSdk 35
-        versionCode 3
-        versionName '1.6.3-preview.3'
+        versionCode 4
+        versionName '1.6.3-preview.4'
     }
 }
 dependencies { implementation 'io.github.webrtc-sdk:android:137.7151.04' }

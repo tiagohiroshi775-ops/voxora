@@ -277,11 +277,11 @@
 
 /* Two mobile pages share the same grid above the persistent voice dock. */
 @media(max-width:680px){
-  .app{position:relative;overflow:clip;--slide:0px;--speed:220ms}
+  .app{position:relative;overflow:clip;--slide:0px;--speed:380ms}
   .app.show-sidebar{--slide:100vw}
   .app.sliding{--speed:0ms}
   .app>.rail,.app>.sidebar,.main>.topbar,.main>.content{
-    transition:translate var(--speed) cubic-bezier(.2,.75,.25,1),visibility 0s var(--speed);
+    transition:translate var(--speed) cubic-bezier(.25,.65,.25,1),visibility 0s var(--speed);
     translate:var(--slide) 0;
   }
   .main>.topbar{grid-area:1/1/2/-1;padding-inline:10px}
@@ -303,9 +303,39 @@
   .sidebar .channel{min-height:44px;border-radius:12px}
   .sidebar .profile{padding:8px;min-height:58px}
   .sidebar .channel:active,.rail button:active{opacity:.75}
-  #mobile-menu-close svg{transform:rotate(180deg)}
+  .app .side-head .eyebrow{display:block;color:var(--muted);font-size:10px;letter-spacing:1px}
+  .app .top-title .mobile-context{display:block;color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:0 0 2px}
+  .app .top-title #channel-name{font-size:16px}
+  .app .top-title #channel-sub,.app #profile-chevron{display:none}
+  .app .top-title>div{overflow:hidden}
+  .app.show-sidebar .mobile-menu{visibility:inherit}
+  .app .mobile-menu,.app .mobile-menu-close{background:transparent;color:var(--muted)}
+  .app .mobile-menu-close svg{width:19px;height:19px}
+  .app .channel.active{box-shadow:inset 3px 0 var(--lime)}
+  .app .main>.topbar,.app .main>.content{z-index:3;background-color:var(--bg)}
+  .app .main>.content{box-shadow:-14px 0 32px #0003}
+  .app .main>.topbar{background-color:#171a23}
+  .app .main>.content,.app .main>.topbar{pointer-events:auto}
+  .app.show-sidebar .main>.content,.app.show-sidebar .main>.topbar{pointer-events:none}
+  .app>.rail,.app>.sidebar{translate:calc((var(--slide) - 100vw) * .28) 0}
+  .app.sliding>.sidebar,.app.sliding>.rail,.app.sliding .main>.content,.app.sliding .main>.topbar{transition:none}
+  .sidebar .channel,.rail .group-button{transition:background-color .18s,color .18s}
   .composer input{border-radius:20px}
   .composer .primary{border-radius:18px}
   .app>.main>#call-dock{position:relative;z-index:3}
 }
 @media(max-width:680px) and (prefers-reduced-motion:reduce){.app{--speed:0ms}}
+
+.top-title small.mobile-context{display:none}
+.tv-mode :is(button,input,select,summary,textarea,a,[tabindex="0"]):focus{
+ outline:4px solid var(--lime);outline-offset:-3px;box-shadow:0 0 0 2px #11151b;
+ scroll-margin:12px
+}
+.tv-mode .tv-hint{text-align:center;color:var(--muted);font-size:16px;line-height:1.5}
+@media(min-width:950px){
+ .tv-mode .app{font-size:18px}
+ .tv-mode .app :is(.channel,.member,.control,.icon-button,.group-button,.rail-action,.secondary,.primary){min-height:48px}
+ .tv-mode .app .channel,.tv-mode .message p{font-size:18px}
+ .tv-mode .topbar{min-height:76px}
+ .tv-mode .app :is(.icon-button,.control){min-width:48px}
+}

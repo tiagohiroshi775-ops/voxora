@@ -1592,7 +1592,12 @@ api('state').then(start).catch(err=>{if(err.message!=='Faça login para continua
 let installPrompt=null;
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e;});
 window.addEventListener('appinstalled',()=>{installPrompt=null;document.querySelectorAll('[data-install]').forEach(e=>e.hidden=true);});
-async function installVoxora(){if(installPrompt){const prompt=installPrompt;installPrompt=null;await prompt.prompt();return;}const ios=/iPhone|iPad|iPod/.test(navigator.userAgent)||navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1;modal('Instalar Voxora',ios?'No Safari, toque em Compartilhar e em Adicionar à Tela de Início.':'No Chrome ou Edge, abra o menu e escolha Instalar aplicativo ou Adicionar à tela inicial.',[],'Entendi',async()=>{});}
+async function installVoxora(){
+ if(document.documentElement.classList.contains('tv-mode')){
+  modal('Voxora na TV','No Edge do Xbox, adicione esta página aos Favoritos para voltar pelo navegador. O Voxora ainda não está nas lojas de consoles. Chamadas e captura dependem das permissões do navegador.',[],'Entendi',async()=>{});
+  return;
+ }
+ if(installPrompt){const prompt=installPrompt;installPrompt=null;await prompt.prompt();return;}const ios=/iPhone|iPad|iPod/.test(navigator.userAgent)||navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1;modal('Instalar Voxora',ios?'No Safari, toque em Compartilhar e em Adicionar à Tela de Início.':'No Chrome ou Edge, abra o menu e escolha Instalar aplicativo ou Adicionar à tela inicial.',[],'Entendi',async()=>{});}
 $('install-voxora').onclick=safe(installVoxora);$('auth-install').onclick=safe(installVoxora);
 if(navigator.userAgent.includes('VoxoraAndroidPreview/')||matchMedia('(display-mode: standalone)').matches||navigator.standalone||window.voxoraFullscreen)document.querySelectorAll('[data-install]').forEach(e=>e.hidden=true);
 if('serviceWorker' in navigator&&!window.voxoraFullscreen&&!navigator.userAgent.includes('VoxoraAndroidPreview/'))navigator.serviceWorker.register('/sw.js').catch(()=>{});
@@ -1601,11 +1606,24 @@ if('serviceWorker' in navigator&&!window.voxoraFullscreen&&!navigator.userAgent.
 (()=>{
  const root=$('app'), narrow=matchMedia('(max-width:680px)');
  const opened=()=>root.classList.contains('show-sidebar');
- for(const [id,label] of [['mobile-menu','Voltar à navegação'],['mobile-menu-close','Abrir conversa']]){
+ for(const [id,label] of [['mobile-menu','Grupos e canais'],['mobile-menu-close','Voltar ao conteúdo']]){
   const button=$(id);
-  button.replaceChildren(iconSvg('arrowLeft'));
+  button.replaceChildren(iconSvg(id==='mobile-menu'?'menu':'x'));
   button.setAttribute('aria-label',label);button.title=label;
  }
+ function joinIcon(){$('join-group-icon').replaceChildren(iconSvg(narrow.matches?'link':'enter'))}
+ joinIcon();narrow.addEventListener('change',joinIcon);
+ const current=$('channel-name'),context=el('small','mobile-context');
+ current.before(context);
+ function describePage(){
+  const home=$('group-name').textContent;
+  context.textContent=settingsPage?'Minha conta':gid?home:current.textContent==='Conexões'?'Início':'Conexões';
+  $('mobile-menu-close').title='Voltar para '+current.textContent;
+  $('mobile-menu-close').setAttribute('aria-label',$('mobile-menu-close').title);
+ }
+ const observer=new MutationObserver(describePage);
+ for(const label of [current,$('group-name')])observer.observe(label,{childList:true,characterData:true,subtree:true});
+ describePage();
  $('mobile-menu').addEventListener('click',()=>{
   root.classList.remove('show-members');syncPanelControls();
  });
@@ -1640,8 +1658,68 @@ if('serviceWorker' in navigator&&!window.voxoraFullscreen&&!navigator.userAgent.
  },{passive:false});
  root.addEventListener('touchcancel',resetSlide,{passive:true});
  root.addEventListener('touchend',()=>{
-  const change=start&&opened()===start.open&&start.distance>=Math.min(90,innerWidth*.22);
+  const change=start&&opened()===start.open&&start.distance>=Math.min(130,innerWidth*.30);
   resetSlide();
   if(change)$(opened()?'mobile-menu-close':'mobile-menu').click();
  },{passive:true});
+})();
+
+// Optional couch navigation. A browser favorite opens the same HTTPS origin.
+(()=>{
+ const ua=navigator.userAgent;
+ if(!/Xbox|PlayStation/i.test(ua)&&new URLSearchParams(location.search).get('tv')!=='1')return;
+ document.documentElement.classList.add('tv-mode');
+ for(const b of document.querySelectorAll('[data-install]'))b.textContent='Como acessar na TV';
+ const hint=el('p','tv-hint','Direcional para navegar · A ou × para escolher');
+ $('auth-install').after(hint);
+ const controls='button:not(:disabled),a[href],input:not(:disabled),textarea:not(:disabled),select:not(:disabled),summary,[tabindex="0"]';
+ const scope=()=>document.querySelector('dialog[open]')||document;
+ function move(dx,dy){
+  const items=[...scope().querySelectorAll(controls)].filter(n=>!n.closest('[hidden],[inert]')&&n.getClientRects().length&&getComputedStyle(n).visibility==='visible');
+  const from=document.activeElement;
+  let next=items[0];
+  if(items.includes(from)){
+   const a=from.getBoundingClientRect();
+   let best=Infinity;next=null;
+   for(const n of items){
+    const b=n.getBoundingClientRect(),x=b.left+b.width/2-a.left-a.width/2,y=b.top+b.height/2-a.top-a.height/2;
+    const forward=x*dx+y*dy,side=Math.abs(x*dy-y*dx);
+    if(forward<2)continue;
+    const cost=forward+side*3+side*side/forward;
+    if(cost<best){best=cost;next=n}
+   }
+  }
+  if(next){next.focus({preventScroll:true});next.scrollIntoView({block:'nearest',inline:'nearest'})}
+ }
+ const dirs=[[0,-1],[0,1],[-1,0],[1,0]];
+ document.addEventListener('keydown',e=>{
+  if(e.defaultPrevented||e.altKey||e.ctrlKey||e.metaKey||e.target.closest('input,textarea,select,[contenteditable],video'))return;
+  const d=dirs[['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].indexOf(e.key)];
+  if(d){e.preventDefault();move(...d)}
+ });
+ let frame=0,last='',repeat=0;
+ function poll(now){
+  frame=0;
+  if(document.hidden)return;
+  const pad=Array.from(navigator.getGamepads?.()||[]).find(p=>p?.mapping==='standard');
+  if(!pad){last='';return}
+  const key=[12,13,14,15,0,1].find(i=>pad.buttons[i]?.pressed);
+  if(key===undefined)last=null;
+  else if(last===null||(last!==''&&key>=12&&(key!==last||now>=repeat))){
+   repeat=now+(key===last?175:390);
+   if(key>=12)move(...dirs[key-12]);
+   else if(key===1)document.querySelector('dialog[open] #modal-close')?.click();
+   else{
+    const n=document.activeElement;
+    if(n.matches(controls)&&scope().contains(n)&&!n.closest('[inert]'))n.click();
+    else move(0,1);
+   }
+   last=key;
+  }
+  frame=requestAnimationFrame(poll);
+ }
+ function resume(){if(!frame&&!document.hidden){last='';frame=requestAnimationFrame(poll)}}
+ window.addEventListener('gamepadconnected',resume);
+ document.addEventListener('visibilitychange',resume);
+ resume();
 })();

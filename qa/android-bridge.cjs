@@ -42,7 +42,7 @@ const path=require('node:path');
    type:i?'touchMove':'touchStart',touchPoints:[{x:190+dx*i/5,y:300+dy*i/5}]
   });
   await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
-  await page.waitForTimeout(300);
+  await page.waitForTimeout(460);
   assert.equal(await page.evaluate(()=>$('app').classList.contains('show-sidebar')),open);
   assert.equal(await page.locator('#sidebar').isVisible(),open);
   assert.equal(await page.locator('#content').isVisible(),!open);

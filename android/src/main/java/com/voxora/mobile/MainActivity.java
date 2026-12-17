@@ -22,14 +22,27 @@ public final class MainActivity extends Activity {
  }
  @Override public void onCreate(Bundle state) {
   super.onCreate(state);
+  // Constrain the actual browser viewport, including fixed overlays and dialogs.
+  // WebView padding alone does not move the HTML viewport on edge-to-edge devices.
+  if(Build.VERSION.SDK_INT>=30)getWindow().setDecorFitsSystemWindows(false);
+  getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+  android.widget.FrameLayout frame=new android.widget.FrameLayout(this);
+  frame.setBackgroundColor(0xff10131a);
   web=new WebView(this);
-  setContentView(web);
-  web.setOnApplyWindowInsetsListener((view,insets)->{
-   view.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());
-   return insets;
+  frame.addView(web,new android.widget.FrameLayout.LayoutParams(-1,-1));
+  frame.setOnApplyWindowInsetsListener((view,insets)->{
+   if(Build.VERSION.SDK_INT>=30){
+    android.graphics.Insets safe=insets.getInsets(android.view.WindowInsets.Type.systemBars()
+      | android.view.WindowInsets.Type.displayCutout() | android.view.WindowInsets.Type.ime());
+    view.setPadding(safe.left,safe.top,safe.right,safe.bottom);
+    return android.view.WindowInsets.CONSUMED;
+   }
+   return view.onApplyWindowInsets(insets);
   });
+  setContentView(frame);
+  frame.requestApplyInsets();
   WebSettings prefs=web.getSettings();
-  prefs.setUserAgentString(prefs.getUserAgentString()+" VoxoraAndroidPreview/1");
+  prefs.setUserAgentString(prefs.getUserAgentString()+" VoxoraAndroidPreview/2");
   prefs.setJavaScriptEnabled(true);
   prefs.setDomStorageEnabled(true);
   prefs.setAllowFileAccess(false);

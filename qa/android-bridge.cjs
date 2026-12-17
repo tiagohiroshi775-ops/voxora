@@ -14,6 +14,33 @@ const path=require('node:path');
  });
  await page.goto('https://localhost/');
  await page.evaluate(()=>{
+  $('app').hidden=false;
+  $('auth').hidden=true;
+  state={me:{id:'me',name:'Test'},groups:[]};
+  api=async()=>({relationships:[{user:{name:'Nome longo de teste',username:'teste',id:'friend'},status:'accepted'}],blocks:[],conversations:[]});
+  socialInterface.refreshSoon();
+  $('call-dock').hidden=false;
+  $('dock-title').textContent='Cinema';
+  $('dock-sub').textContent='Voz conectada';
+  updateCallIcons();
+ });
+ await page.waitForSelector('.friend-chat');
+ for(const [width,height] of [[320,568],[360,335],[412,850],[680,720],[740,320],[844,390],[390,790]]){
+  await page.setViewportSize({width,height});
+  const fits=await page.evaluate(()=>{
+   const rects=[...document.querySelectorAll('#call-dock .control')].map(n=>n.getBoundingClientRect());
+   return rects.length===6&&rects.every((r,i)=>r.width>=44&&r.height>=44&&r.top===rects[0].top&&
+    r.bottom<=innerHeight&&r.right<=innerWidth&&(!i||r.left>=rects[i-1].right+4))&&
+    $('content').scrollWidth<=$('content').clientWidth;
+  });
+  assert.ok(fits,'Mobile layout at '+width+'x'+height);
+ }
+ await page.locator('.friend-more').click();
+ await page.waitForSelector('.user-profile-action');
+ const actions=await page.locator('#user-profile-card').innerText();
+ assert.ok(actions.includes('Remover amigo')&&actions.includes('Bloquear usuário'));
+ await page.locator('.user-profile-close').click();
+ await page.evaluate(()=>{
   voice={call:'test'};
   Object.defineProperty(navigator.mediaDevices,'getDisplayMedia',{value:undefined,configurable:true});
   document.querySelector('#share').click();

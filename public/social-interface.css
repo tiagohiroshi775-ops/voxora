@@ -274,3 +274,38 @@
   #call-dock #sources{min-height:44px}
   .main>.topbar{min-height:48px;padding-block:2px}
 }
+
+/* Two mobile pages share the same grid above the persistent voice dock. */
+@media(max-width:680px){
+  .app{position:relative;overflow:clip;--slide:0px;--speed:220ms}
+  .app.show-sidebar{--slide:100vw}
+  .app.sliding{--speed:0ms}
+  .app>.rail,.app>.sidebar,.main>.topbar,.main>.content{
+    transition:translate var(--speed) cubic-bezier(.2,.75,.25,1),visibility 0s var(--speed);
+    translate:var(--slide) 0;
+  }
+  .main>.topbar{grid-area:1/1/2/-1;padding-inline:10px}
+  .main>.content{grid-area:2/1/3/-1;padding-inline:14px}
+  .app>.rail,.app>.sidebar{
+    position:absolute;inset:0;width:auto;height:auto;z-index:2;box-shadow:none;
+    translate:calc(var(--slide) - 100vw) 0;
+  }
+  .app>.sidebar{grid-area:1/2/3/3;display:flex;border:0}
+  .app:not(.show-sidebar)>.rail,.app:not(.show-sidebar)>.sidebar,
+  .app.show-sidebar .main>.topbar,.app.show-sidebar .main>.content{visibility:hidden}
+  .app.sliding>.rail,.app.sliding>.sidebar,.app.sliding .main>.topbar,.app.sliding .main>.content,
+  .app.show-sidebar>.rail,.app.show-sidebar>.sidebar,.app:not(.show-sidebar) .main>.topbar,.app:not(.show-sidebar) .main>.content{
+    visibility:visible;transition-delay:0s;
+  }
+  .app .side-head{min-height:60px;padding:8px 12px}
+  .side-head .eyebrow{display:none}
+  .sidebar .channels{padding:8px 10px;overscroll-behavior:contain}
+  .sidebar .channel{min-height:44px;border-radius:12px}
+  .sidebar .profile{padding:8px;min-height:58px}
+  .sidebar .channel:active,.rail button:active{opacity:.75}
+  #mobile-menu-close svg{transform:rotate(180deg)}
+  .composer input{border-radius:20px}
+  .composer .primary{border-radius:18px}
+  .app>.main>#call-dock{position:relative;z-index:3}
+}
+@media(max-width:680px) and (prefers-reduced-motion:reduce){.app{--speed:0ms}}

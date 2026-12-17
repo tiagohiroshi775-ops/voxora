@@ -35,6 +35,21 @@ const path=require('node:path');
   });
   assert.ok(fits,'Mobile layout at '+width+'x'+height);
  }
+ const touch=await page.context().newCDPSession(page);
+ await touch.send('Emulation.setTouchEmulationEnabled',{enabled:true});
+ for(const [dx,dy,open] of [[5,120,false],[35,2,false],[150,2,true],[-150,2,false]]){
+  for(let i=0;i<=5;i++)await touch.send('Input.dispatchTouchEvent',{
+   type:i?'touchMove':'touchStart',touchPoints:[{x:190+dx*i/5,y:300+dy*i/5}]
+  });
+  await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  await page.waitForTimeout(300);
+  assert.equal(await page.evaluate(()=>$('app').classList.contains('show-sidebar')),open);
+  assert.equal(await page.locator('#sidebar').isVisible(),open);
+  assert.equal(await page.locator('#content').isVisible(),!open);
+  assert.equal((await page.locator('#content').boundingBox()).width,390);
+  assert.ok(await page.locator('#leave').isVisible());
+ }
+ await touch.send('Emulation.setTouchEmulationEnabled',{enabled:false});
  await page.locator('.friend-more').click();
  await page.waitForSelector('.user-profile-action');
  const actions=await page.locator('#user-profile-card').innerText();

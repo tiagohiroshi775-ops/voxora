@@ -42,7 +42,7 @@ public final class MainActivity extends Activity {
   setContentView(frame);
   frame.requestApplyInsets();
   WebSettings prefs=web.getSettings();
-  prefs.setUserAgentString(prefs.getUserAgentString()+" VoxoraAndroidPreview/2");
+  prefs.setUserAgentString(prefs.getUserAgentString()+" VoxoraAndroidPreview/3");
   prefs.setJavaScriptEnabled(true);
   prefs.setDomStorageEnabled(true);
   prefs.setAllowFileAccess(false);

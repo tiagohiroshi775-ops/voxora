@@ -1596,3 +1596,52 @@ async function installVoxora(){if(installPrompt){const prompt=installPrompt;inst
 $('install-voxora').onclick=safe(installVoxora);$('auth-install').onclick=safe(installVoxora);
 if(navigator.userAgent.includes('VoxoraAndroidPreview/')||matchMedia('(display-mode: standalone)').matches||navigator.standalone||window.voxoraFullscreen)document.querySelectorAll('[data-install]').forEach(e=>e.hidden=true);
 if('serviceWorker' in navigator&&!window.voxoraFullscreen&&!navigator.userAgent.includes('VoxoraAndroidPreview/'))navigator.serviceWorker.register('/sw.js').catch(()=>{});
+
+// Horizontal paging leaves the conversation mounted (draft, scroll and media).
+(()=>{
+ const root=$('app'), narrow=matchMedia('(max-width:680px)');
+ const opened=()=>root.classList.contains('show-sidebar');
+ for(const [id,label] of [['mobile-menu','Voltar à navegação'],['mobile-menu-close','Abrir conversa']]){
+  const button=$(id);
+  button.replaceChildren(iconSvg('arrowLeft'));
+  button.setAttribute('aria-label',label);button.title=label;
+ }
+ $('mobile-menu').addEventListener('click',()=>{
+  root.classList.remove('show-members');syncPanelControls();
+ });
+ let start=null;
+ function resetSlide(){
+  start=null;root.classList.remove('sliding');root.style.removeProperty('--slide');
+ }
+ narrow.addEventListener('change',resetSlide);
+ root.addEventListener('touchstart',event=>{
+  resetSlide();
+  if(!narrow.matches||event.touches.length!==1||root.inert||root.classList.contains('show-members')||
+     document.fullscreenElement||document.querySelector('dialog[open],#profile-menu[open]')||
+     event.target.closest('input,textarea,select,video,audio,[contenteditable],#call-dock,.profile,.stream-fullscreen'))return;
+  for(let n=event.target;n&&n!==root;n=n.parentElement){
+   if(n.scrollWidth>n.clientWidth+2&&/auto|scroll/.test(getComputedStyle(n).overflowX))return;
+  }
+  const {clientX:x,clientY:y}=event.touches[0];
+  start={x,y,open:opened(),distance:0};
+ },{passive:true});
+ root.addEventListener('touchmove',event=>{
+  if(!start)return;
+  if(!event.cancelable||event.touches.length!==1||opened()!==start.open)return resetSlide();
+  const t=event.touches[0],dx=(t.clientX-start.x)*(start.open?-1:1),dy=Math.abs(t.clientY-start.y);
+  if(!root.classList.contains('sliding')){
+   if(Math.max(Math.abs(dx),dy)<10)return;
+   if(dx<dy*1.4)return resetSlide();
+   root.classList.add('sliding');
+  }
+  event.preventDefault();
+  start.distance=Math.max(0,Math.min(innerWidth,dx));
+  root.style.setProperty('--slide',(start.open?innerWidth-start.distance:start.distance)+'px');
+ },{passive:false});
+ root.addEventListener('touchcancel',resetSlide,{passive:true});
+ root.addEventListener('touchend',()=>{
+  const change=start&&opened()===start.open&&start.distance>=Math.min(90,innerWidth*.22);
+  resetSlide();
+  if(change)$(opened()?'mobile-menu-close':'mobile-menu').click();
+ },{passive:true});
+})();

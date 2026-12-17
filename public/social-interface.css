@@ -159,3 +159,25 @@
   .user-profile-close { min-width: 44px; }
   .message-profile-name { max-width: 100%; overflow-wrap: anywhere; }
 }
+.tv-mode :is(button,input,select,summary,textarea,a,[tabindex="0"]):focus{
+ outline:4px solid var(--lime);outline-offset:-3px;box-shadow:0 0 0 2px #11151b;
+ scroll-margin:12px
+}
+.tv-mode .tv-hint{text-align:center;color:var(--muted);font-size:16px;line-height:1.5}
+@media(min-width:950px){
+ .tv-mode .app{font-size:18px}
+ .tv-mode .app :is(.channel,.member,.control,.icon-button,.group-button,.rail-action,.secondary,.primary){min-height:48px}
+ .tv-mode .app .channel,.tv-mode .message p{font-size:18px}
+ .tv-mode .topbar{min-height:76px}
+ .tv-mode .app :is(.icon-button,.control){min-width:48px}
+}
+.tv-mode #desktop-download{display:none}
+.tv-mode .tv-hint{display:flex;align-items:center;justify-content:center;gap:10px;color:#c8d0dc}
+.tv-mode .tv-hint b{display:inline-grid;place-items:center;width:28px;height:28px;background:var(--lime);color:#151b15;border-radius:50%}
+.tv-mode .tv-hint b:last-of-type{background:#ff9292;margin-left:12px}
+.tv-mode .auth-form{width:min(100%,440px)}
+.tv-mode .auth-form input,.tv-mode .auth-form button{font-size:18px;min-height:46px}
+@media(max-height:760px){
+ .tv-mode .auth-form{gap:10px}
+ .tv-mode .auth-side{padding:8px}
+}

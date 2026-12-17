@@ -1,0 +1,20 @@
+name: Xbox browser navigation
+on:
+  pull_request:
+    paths: ['public/**','qa/xbox-tv.cjs','.github/workflows/xbox-tv.yml']
+permissions:
+  contents: read
+jobs:
+  navigation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts
+      - run: npx --no-install playwright install --with-deps chromium
+      - run: node qa/xbox-tv.cjs

@@ -1541,3 +1541,88 @@ async function installVoxora(){if(installPrompt){const prompt=installPrompt;inst
 $('install-voxora').onclick=safe(installVoxora);$('auth-install').onclick=safe(installVoxora);
 if(matchMedia('(display-mode: standalone)').matches||navigator.standalone||window.voxoraFullscreen)document.querySelectorAll('[data-install]').forEach(e=>e.hidden=true);
 if('serviceWorker' in navigator&&!window.voxoraFullscreen)navigator.serviceWorker.register('/sw.js').catch(()=>{});
+
+// TV browser mode. Keep normal pointer/keyboard operation when the console
+// handles the controller itself or the browser does not expose Gamepad API.
+(()=>{
+ const flag=new URLSearchParams(location.search).get('tv');
+ if(flag!=='1'&&(flag==='0'||!/Xbox/i.test(navigator.userAgent)))return;
+ document.documentElement.classList.add('tv-mode');
+ const hint=el('div','tv-hint');
+ hint.append(el('b','','A'),' Escolher',el('b','','B'),' Voltar');
+ $('auth-install').after(hint);
+ for(const button of document.querySelectorAll('[data-install]')){
+  button.textContent='Como usar no Xbox';
+  button.onclick=()=>modal('Voxora no Xbox','Salve esta página nos Favoritos do Edge. Use o cursor do navegador ou o direcional, se o controle estiver disponível. A confirma e B fecha esta janela. O microfone depende do navegador. Para jogar e conversar ao mesmo tempo, use o celular para a chamada.',[],'Entendi',async()=>{});
+ }
+ if(!navigator.mediaDevices?.getDisplayMedia){
+  $('share').onclick=()=>toast('Este navegador não permite transmitir a tela do console. Use uma fonte de captura no computador.');
+ }
+ const controls='button,a[href],input,textarea,select,summary,[tabindex="0"]';
+ const scope=()=>document.querySelector('dialog[open]')||document;
+ const usable=n=>n?.matches(controls)&&!n.matches(':disabled')&&!n.closest('[hidden],[inert],[aria-hidden="true"]')&&n.getClientRects().length&&getComputedStyle(n).visibility==='visible';
+ function focus(n){
+  if(!n)return;
+  n.focus({preventScroll:true});
+  n.scrollIntoView({block:'nearest',inline:'nearest'});
+ }
+ function move(dx,dy){
+  const items=[...scope().querySelectorAll(controls)].filter(usable);
+  const from=document.activeElement;
+  if(!items.includes(from))return focus(items[0]);
+  const a=from.getBoundingClientRect();
+  let best=Infinity,next;
+  for(const n of items){
+   const b=n.getBoundingClientRect(),x=b.left+b.width/2-a.left-a.width/2,y=b.top+b.height/2-a.top-a.height/2;
+   const forward=x*dx+y*dy;
+   if(forward<3)continue;
+   const side=dx?Math.max(0,b.top-a.bottom,a.top-b.bottom):Math.max(0,b.left-a.right,a.left-b.right);
+   const cost=forward+side*4+Math.abs(x*dy-y*dx)*.35;
+   if(cost<best){best=cost;next=n}
+  }
+  focus(next);
+ }
+ function back(){
+  if($('modal').open)return $('modal-close').click();
+  if($('profile-menu').open){$('profile-menu').open=false;return focus($('profile-trigger'))}
+  document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+ }
+ const dirs=[[0,-1],[0,1],[-1,0],[1,0]];
+ let nativeUntil=0;
+ document.addEventListener('keydown',e=>{
+  if(!e.isTrusted||e.altKey||e.ctrlKey||e.metaKey)return;
+  const d=dirs[['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].indexOf(e.key)];
+  if(d||e.key==='Enter'||e.key==='Escape')nativeUntil=performance.now()+180;
+  if(!d||e.defaultPrevented||e.target.closest('textarea,select,[contenteditable],video,input[type=range]'))return;
+  if(e.target.matches('input')&&d[0])return;
+  e.preventDefault();move(...d);
+ });
+ let frame=0,last='',repeat=0;
+ function poll(now){
+  frame=0;
+  if(document.hidden)return;
+  let pad;
+  try{pad=Array.from(navigator.getGamepads()).find(p=>p?.mapping==='standard')}catch{return}
+  if(!pad){last='';return}
+  const key=[12,13,14,15,0,1].find(i=>pad.buttons[i]?.pressed);
+  // Require a neutral controller after opening or switching back to the tab.
+  if(key===undefined)last=null;
+  else if(!document.hasFocus()||now<nativeUntil)last='';
+  else if(last===null||(last!==''&&key>=12&&(key!==last||now>=repeat))){
+   repeat=now+(key===last?170:400);
+   last=key;
+   if(key>=12)move(...dirs[key-12]);
+   else if(key===1)back();
+   else{
+    const n=document.activeElement;
+    if(usable(n)&&scope().contains(n))n.click();
+    else move(0,1);
+   }
+  }
+  frame=requestAnimationFrame(poll);
+ }
+ function resume(){if(!frame&&!document.hidden){last='';frame=requestAnimationFrame(poll)}}
+ window.addEventListener('gamepadconnected',resume);
+ document.addEventListener('visibilitychange',resume);
+ resume();
+})();

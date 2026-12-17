@@ -1,0 +1,109 @@
+package com.voxora.mobile;
+
+import android.app.*;
+import android.content.*;
+import android.content.pm.PackageManager;
+import android.media.projection.MediaProjectionManager;
+import android.net.Uri;
+import android.os.*;
+import android.webkit.*;
+import java.util.*;
+import org.json.JSONObject;
+
+public final class MainActivity extends Activity {
+ static final String ORIGIN="https://voxora-zghs.onrender.com";
+ WebView web;
+ WebMessagePort channel;
+ PermissionRequest pending;
+ String id, requesting;
+ boolean visible;
+ static boolean trusted(Uri u) {
+  return u!=null && "https".equals(u.getScheme()) && "voxora-zghs.onrender.com".equals(u.getEncodedAuthority());
+ }
+ @Override public void onCreate(Bundle state) {
+  super.onCreate(state);
+  web=new WebView(this);
+  setContentView(web);
+  web.setOnApplyWindowInsetsListener((view,insets)->{
+   view.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());
+   return insets;
+  });
+  WebSettings prefs=web.getSettings();
+  prefs.setJavaScriptEnabled(true);
+  prefs.setDomStorageEnabled(true);
+  prefs.setAllowFileAccess(false);
+  prefs.setAllowContentAccess(false);
+  prefs.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+  web.setWebViewClient(new WebViewClient(){
+   public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return !trusted(r.getUrl());}
+   public void onPageStarted(WebView v,String url,android.graphics.Bitmap icon){reset();}
+   public void onPageFinished(WebView v,String url){
+    if(channel!=null||!trusted(Uri.parse(url))||!url.equals(v.getUrl()))return;
+    WebMessagePort[] ports=v.createWebMessageChannel();
+    channel=ports[0];
+    channel.setWebMessageCallback(new WebMessagePort.WebMessageCallback(){
+     public void onMessage(WebMessagePort from,WebMessage m){
+      if(from!=channel)return;
+      try { handle(new JSONObject(m.getData())); } catch(Exception e){end();}
+     }
+    });
+    v.postWebMessage(new WebMessage("voxora.android.capture.v1",new WebMessagePort[]{ports[1]}),Uri.parse(ORIGIN));
+   }
+  });
+  web.setWebChromeClient(new WebChromeClient(){
+   public void onPermissionRequest(PermissionRequest r){
+    if(!visible||!trusted(r.getOrigin())||pending!=null){r.deny();return;}
+    List<String> perms=new ArrayList<>();
+    for(String key:r.getResources()){
+     if(key.equals(PermissionRequest.RESOURCE_VIDEO_CAPTURE))perms.add(android.Manifest.permission.CAMERA);
+     else if(key.equals(PermissionRequest.RESOURCE_AUDIO_CAPTURE))perms.add(android.Manifest.permission.RECORD_AUDIO);
+     else {r.deny();return;}
+    }
+    pending=r;
+    requestPermissions(perms.toArray(new String[0]),17);
+   }
+   public void onPermissionRequestCanceled(PermissionRequest r){if(pending==r)pending=null;}
+  });
+  web.loadUrl(ORIGIN+"/");
+ }
+ public void onRequestPermissionsResult(int code,String[] names,int[] grants){
+  if(code!=17||pending==null)return;
+  PermissionRequest r=pending;pending=null;
+  if(grants.length==0||!trusted(r.getOrigin())){r.deny();return;}
+  for(int g:grants)if(g!=PackageManager.PERMISSION_GRANTED){r.deny();return;}
+  r.grant(r.getResources());
+ }
+ void handle(JSONObject msg)throws Exception{
+  String token=UUID.fromString(msg.getString("id")).toString(), type=msg.getString("type");
+  if(type.equals("request")){
+   if(!visible||id!=null||requesting!=null){send(token,"stop","");return;}
+   id=requesting=token;
+   startActivityForResult(getSystemService(MediaProjectionManager.class).createScreenCaptureIntent(),21);
+  }else if(token.equals(id)){
+   if(type.equals("stop"))end();
+   if(type.equals("answer")&&Capture.current!=null)Capture.current.answer(token,msg.getString("sdp"));
+  }
+ }
+ public void onActivityResult(int code,int result,Intent data){
+  super.onActivityResult(code,result,data);
+  if(code!=21)return;
+  String token=requesting;requesting=null;
+  if(token==null||!token.equals(id))return;
+  if(result!=RESULT_OK||data==null){end();return;}
+  Capture.owner=this;
+  try {startForegroundService(new Intent(this,Capture.class).putExtra("token",token).putExtra("consent",data));}
+  catch(RuntimeException e){end();}
+ }
+ void send(String token,String type,String sdp){
+  if(channel!=null)channel.postMessage(new WebMessage("{\"id\":"+JSONObject.quote(token)+",\"type\":"+JSONObject.quote(type)+",\"sdp\":"+JSONObject.quote(sdp)+"}"));
+ }
+ void end(){
+  String old=id;id=null;
+  if(old!=null)send(old,"stop","");
+  if(Capture.owner==this){Capture.owner=null;stopService(new Intent(this,Capture.class));}
+ }
+ void reset(){end();if(channel!=null){channel.close();channel=null;}if(pending!=null){pending.deny();pending=null;}}
+ protected void onResume(){super.onResume();visible=true;}
+ protected void onPause(){visible=false;super.onPause();}
+ protected void onDestroy(){reset();web.destroy();super.onDestroy();}
+}

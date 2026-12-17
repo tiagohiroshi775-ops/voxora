@@ -945,7 +945,7 @@ async function joinVoice(groupId,channelId,listenOnly=false){
   if(inputContext&&micContext!==inputContext&&inputContext.state!=='closed')inputContext.close().catch(()=>{});
   joining=false;render();scheduleResume();
  }
-}function cleanupVoice(){micRecovery=null;remoteAudioContext?.close().catch(()=>{});remoteAudioContext=null;watchedScreen.clear();watchedCamera.clear();speakingPeers.clear();camera?.getTracks().forEach(t=>{t.onended=null;t.stop();});camera=null;callSoundRoster=null;voice=null;reconnecting=false;reconnectEpoch++;clearTimeout(reconnectTimer);reconnectTimer=null;for(const p of peers.values())for(const entry of p.audioOutput||[])disconnectRemoteAudio(entry);disposeMic();watchQuality.clear();watchFps.clear();qualityFeedback.clear();actualFps.clear();for(const p of peers.values()){clearTimeout(p.restartTimer);p.pc.close();}peers.clear();remote.clear();$('remote-audio').replaceChildren();mic?.getTracks().forEach(t=>t.stop());screen?.getTracks().forEach(t=>{t.onended=null;t.stop();});mic=screen=null;muted=deaf=false;}
+}function cleanupVoice(){voice=null;window.voxoraShare.stop();micRecovery=null;remoteAudioContext?.close().catch(()=>{});remoteAudioContext=null;watchedScreen.clear();watchedCamera.clear();speakingPeers.clear();camera?.getTracks().forEach(t=>{t.onended=null;t.stop();});camera=null;callSoundRoster=null;voice=null;reconnecting=false;reconnectEpoch++;clearTimeout(reconnectTimer);reconnectTimer=null;for(const p of peers.values())for(const entry of p.audioOutput||[])disconnectRemoteAudio(entry);disposeMic();watchQuality.clear();watchFps.clear();qualityFeedback.clear();actualFps.clear();for(const p of peers.values()){clearTimeout(p.restartTimer);p.pc.close();}peers.clear();remote.clear();$('remote-audio').replaceChildren();mic?.getTracks().forEach(t=>t.stop());screen?.getTracks().forEach(t=>{t.onended=null;t.stop();});mic=screen=null;muted=deaf=false;}
 async function leaveVoice(){if(!voice)return;const {call}=voice;playEffect('leave');cleanupVoice();render();const task=(async()=>{if(resumeInFlight)await resumeInFlight;if(ready&&!voice){try{const r=await api('voice',{client,call});if(!voice)setState(r.state);}catch(e){if(ready)throw e;}}})();leaveInFlight=task;try{await task;}finally{if(leaveInFlight===task)leaveInFlight=null;}}
 const mediaSlots=['voice','screen','screenAudio','camera'];
 const iceRestartLimit=2;
@@ -1220,8 +1220,63 @@ async function microphoneEnded(input){
  if(voice)toast('Microfone desconectado. Selecione outro dispositivo e clique em Ativar microfone.',true);
 }
 async function toggleMute(){if(!voice){toast('Entre em uma chamada primeiro.');return;}if(micRecovery)return;unlockCallAudio();if(!mic?.getAudioTracks().some(t=>t.readyState==='live')){await recoverListenerMic();return;}muted=!muted;playEffect(muted?'mute':'unmute');applyMicGate();renderDock();await status();}
-async function stopScreen(){if(!screen)return;const old=screen;screen=null;for(const p of peers.values())p.wantScreen=false;playEffect('stop');old.getTracks().forEach(t=>{t.onended=null;t.stop();});await updateTracks();await status();render();}
-async function toggleScreen(){if(!voice||screenPending)return;if(screen){await stopScreen();return;}if(reconnecting)throw Error('Aguarde a reconexão para transmitir.');if(!navigator.mediaDevices?.getDisplayMedia)throw Error('Compartilhamento de tela indisponível neste navegador. Use o Chrome ou Edge no computador com HTTPS.');const current=voice,mode=streamMode();let stream;screenPending=true;try{stream=await navigator.mediaDevices.getDisplayMedia({video:window.voxoraStreamPerformance.captureConstraints(mode),audio:{restrictOwnAudio:true}});}catch(e){if(e.name==='NotAllowedError'||e.name==='AbortError'){toast('Compartilhamento cancelado ou não autorizado.');return;}if(e.name==='NotSupportedError'||/not supported/i.test(e.message))throw Error('Captura não suportada nesta versão. Atualize o aplicativo Voxora ou use Chrome/Edge no computador.');throw e;}finally{screenPending=false;}if(voice!==current||reconnecting){stream.getTracks().forEach(t=>t.stop());return;}screen=stream;captureSessions.set(stream.getVideoTracks()[0],{mode,rate:60,busy:false,retryAfter:0});playEffect('share');try{screen.getVideoTracks()[0].contentHint='motion';}catch{}screen.getVideoTracks()[0].onended=()=>{if(screen===stream)stopScreen().catch(e=>toast(e.message,true));};await updateTracks();await status();render();if(!stream.getAudioTracks().length)toast('Tela compartilhada. O navegador não forneceu áudio da tela.');}
+async function stopScreen(){if(!screen)return;const old=screen;screen=null;window.voxoraShare.stop();for(const p of peers.values())p.wantScreen=false;playEffect('stop');old.getTracks().forEach(t=>{t.onended=null;t.stop();});await updateTracks();await status();render();}
+function shareOptions() {
+ if(!voice||screenPending)return;
+ if(screen)return stopScreen();
+ const target=voice, fields=[];
+ function choice(label,source) {
+  fields.push(button('secondary',label,safe(async()=>{
+   $('modal').close();
+   if(voice===target&&!screen)await toggleScreen(source);
+  })));
+ }
+ const display=!!navigator.mediaDevices?.getDisplayMedia;
+ if(window.voxoraShare.native())choice('Compartilhar tela do Android','android');
+ if(display)choice('Escolher janela ou tela','display');
+ if(!display&&!window.voxoraShare.native())fields.push(el('p','','Este navegador não permite transmitir outros apps. Você ainda pode assistir às transmissões na chamada.'));
+ if(navigator.mediaDevices?.getUserMedia){
+  const list=el('select');list.setAttribute('aria-label','Fonte de vídeo');
+  list.add(new Option('Câmera traseira, se disponível',''));
+  fields.push(list);
+  navigator.mediaDevices.enumerateDevices?.().then(devices=>{
+   let n=0;
+   for(const d of devices)if(d.kind==='videoinput'&&d.deviceId){
+    n++;list.add(new Option(d.label||'Entrada de vídeo '+n,d.deviceId));
+   }
+  }).catch(()=>{});
+  fields.push(button('secondary','Transmitir câmera ou placa USB',safe(async()=>{
+   $('modal').close();
+   if(voice===target&&!screen)await toggleScreen({device:list.value});
+  })));
+  fields.push(el('small','','A entrada de vídeo mostra a imagem da câmera ou placa, sem áudio do jogo. Confira a fonte antes de transmitir.'));
+ }
+ for(const [title,tip] of [
+  ['PlayStation 5','No computador, abra o PS Remote Play e conecte o PS5. Se a janela permitir captura, escolha essa janela no Voxora.'],
+  ['Xbox','No computador, abra o Xbox Remote Play e conecte seu console. Escolha a aba ou janela do jogo no Voxora, se disponível.']
+ ]){
+  const details=el('details');details.append(el('summary','',title),el('p','',tip+' Outra opção é conectar uma placa HDMI reconhecida como câmera USB e selecioná-la acima. Conteúdo protegido pode ficar preto.'));
+  fields.push(details);
+ }
+ modal('Tela e consoles','Escolha o que os participantes poderão assistir.',fields,'Fechar',async()=>{});
+}
+$('sources').onclick=safe(shareOptions);
+async function toggleScreen(source){
+ if(!voice||screenPending)return;
+ if(screen){await stopScreen();return;}
+ if(reconnecting)throw Error('Aguarde a reconexão para transmitir.');
+ if(source instanceof Event)source=null;
+ if(!source){
+  if(window.voxoraShare.native())source='android';
+  else if(navigator.mediaDevices?.getDisplayMedia)source='display';
+  else return shareOptions();
+ }
+ if(typeof source==='object'&&camera)throw Error('Desligue sua câmera antes de usar uma entrada de vídeo.');
+ const current=voice,mode=streamMode();let stream;screenPending=true;try{if(source==='android'){
+  stream=await window.voxoraShare.mobile(()=>{if(screen&&screen===stream)stopScreen().catch(e=>toast(e.message,true));});
+ }else if(typeof source==='object'){
+  stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{...(source.device?{deviceId:{exact:source.device}}:{facingMode:{ideal:'environment'}}),width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30}}});
+ }else stream=await navigator.mediaDevices.getDisplayMedia({video:window.voxoraStreamPerformance.captureConstraints(mode),audio:{restrictOwnAudio:true}});}catch(e){if(e.name==='NotAllowedError'||e.name==='AbortError'){toast('Compartilhamento cancelado ou não autorizado.');return;}if(e.name==='NotSupportedError'||/not supported/i.test(e.message))throw Error('Esta fonte não permite captura. Confira as opções em Tela e consoles.');throw e;}finally{screenPending=false;}if(voice!==current||reconnecting||stream.getVideoTracks()[0]?.readyState!=='live'){window.voxoraShare.stop();stream.getTracks().forEach(t=>t.stop());return;}screen=stream;captureSessions.set(stream.getVideoTracks()[0],{mode,rate:60,busy:false,retryAfter:0});playEffect('share');try{screen.getVideoTracks()[0].contentHint='motion';}catch{}screen.getVideoTracks()[0].onended=()=>{if(screen===stream)stopScreen().catch(e=>toast(e.message,true));};await updateTracks();await status();render();if(!stream.getAudioTracks().length)toast('Transmissão iniciada sem áudio da fonte.');}
 $('mute').onclick=$('profile-mic').onclick=safe(toggleMute);$('deafen').onclick=()=>{deaf=!deaf;playEffect(deaf?'deaf':'hear');for(const [id,p] of peers)applyRemoteVolume(p,id);renderDock();};$('share').onclick=safe(toggleScreen);$('camera').onclick=safe(toggleCamera);$('leave').onclick=safe(leaveVoice);window.addEventListener('pagehide',()=>{es?.close();cleanupVoice();});
 
 // Profile, account and device-local voice preferences.

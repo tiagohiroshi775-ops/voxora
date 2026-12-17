@@ -1,0 +1,13 @@
+plugins { id 'com.android.application' version '8.9.2' }
+android {
+    namespace 'com.voxora.mobile'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'com.voxora.mobile.preview'
+        minSdk 29
+        targetSdk 35
+        versionCode 1
+        versionName '1.6.3-preview.1'
+    }
+}
+dependencies { implementation 'io.github.webrtc-sdk:android:137.7151.04' }

@@ -1,0 +1,52 @@
+name: Publish verified Voxora 1.6.3 installers
+on:
+  push:
+    branches: [publish-voxora-163]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Voxora-signed-Android
+          github-token: ${{ github.token }}
+          run-id: 50201976301
+          path: files
+      - uses: actions/download-artifact@v4
+        with:
+          name: Voxora-Windows-1.6.3-candidate
+          github-token: ${{ github.token }}
+          run-id: 50201622636
+          path: files
+      - name: Verify pinned digests and publish manual downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TARGET: e6df48fa735b335d7690379c2f77e50a07fe7313
+        run: |
+          set -euo pipefail
+          cd files
+          test "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" = "$TARGET"
+          if gh api "repos/$GH_REPO/git/ref/tags/v1.6.3" >/dev/null 2>&1; then exit 1; fi
+          apk=Voxora-1.6.3.apk
+          exe=Voxora-Setup-1.6.3.exe
+          echo "3119ba95b047f445fe506bd0844935570f2a196c12ad59ad04a4a4ee8a1ffe35  $apk" | sha256sum -c -
+          echo "3447871d27116a3cd3ab1aa4a7178a8dd238e1f6883fa04259b5cf2b1f15cb57  $exe" | sha256sum -c -
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"
+          for f in "$apk" "$exe"; do sha256sum "$f" > "$f.sha256"; done
+          cat > ../notes.md <<'NOTES'
+          ## Voxora 1.6.3
+
+          - Android 10 ou superior — abra o APK diretamente. O app definitivo é instalado separadamente das prévias. Entre novamente com sua conta.
+          - Windows x64 — instalação manual pelo EXE. Sem assinatura Authenticode. A atualização automática continua restrita a versões assinadas.
+          - Site — navegação móvel por gestos, indicação do canal atual e Modo TV.
+          
+          Para transmitir no Android, abra o aplicativo, entre em uma chamada, toque em Compartilhar tela e autorize a captura. Aguarde a primeira imagem. O espectador deve selecionar Assistir transmissão. A captura móvel não inclui áudio interno. Conteúdo protegido pode aparecer preto.
+          
+          Testes automatizados com vídeo simulado. A validação de transmissão em aparelho Android físico continua pendente.
+          NOTES
+          gh release create v1.6.3 "$apk" "$apk.sha256" "$exe" "$exe.sha256" --target "$TARGET" --title 'Voxora 1.6.3 — Android, Windows e web' --notes-file ../notes.md --latest

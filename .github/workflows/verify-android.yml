@@ -1,0 +1,46 @@
+name: Android signature verification 1.6.3
+on:
+  push:
+    branches: [verify-android-163]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: release
+      - uses: actions/download-artifact@v4
+        with:
+          name: Android-unsigned
+          github-token: ${{ github.token }}
+          run-id: 50201622812
+          path: unsigned
+      - name: Attach public APK signature and verify with Android SDK
+        run: |
+          set -eu
+          cd unsigned
+          echo "4235e89b8e359a9b671eb0896fd90d106e81ae12023cff49c428f2d6b58b6aa7  VoxoraMobile-release-unsigned.apk" | sha256sum -c -
+          python3 - <<'PY'
+          import struct,base64,pathlib
+          p=pathlib.Path
+          data=p('VoxoraMobile-release-unsigned.apk').read_bytes()
+          block=base64.b64decode(p('../release/signature.b64').read_bytes())
+          e=data.rindex(b'PK\x05\x06')
+          c=struct.unpack_from('<I',data,e+16)[0]
+          p('Voxora-1.6.3.apk').write_bytes(data[:c]+block+data[c:e+16]+struct.pack('<I',c+len(block))+data[e+20:])
+          PY
+          echo "3119ba95b047f445fe506bd0844935570f2a196c12ad59ad04a4a4ee8a1ffe35  Voxora-1.6.3.apk" > Voxora-1.6.3.apk.sha256
+          sha256sum -c Voxora-1.6.3.apk.sha256
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/zipalign" -c -P 16 4 Voxora-1.6.3.apk
+          "$tools/apksigner" verify --verbose --print-certs Voxora-1.6.3.apk | tee cert.txt
+          grep -F "certificate SHA-256 digest: 2e354c3f740359cbe45cba651f3b1aa2877a35e7f8d3e7b3d693b14e3e5f8d0c" cert.txt
+          grep -F "Verified using v2 scheme (APK Signature Scheme v2): true" cert.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Voxora-signed-Android
+          path: unsigned/Voxora-1.6.3.apk*

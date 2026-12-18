@@ -1,0 +1,24 @@
+plugins { id 'com.android.application' version '8.9.2' }
+android {
+    namespace 'com.voxora.mobile'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'com.voxora.mobile'
+        minSdk 29
+        targetSdk 35
+        versionCode 10603
+        versionName '1.6.3'
+    }
+}
+dependencies { implementation 'io.github.webrtc-sdk:android:137.7151.04' }
+
+// Bundle only the reviewed UI. API requests still go to the HTTPS service.
+def stageWeb = tasks.register('stageWeb', Sync) {
+    from('../public') {
+        include 'index.html', 'style.css', 'social-interface.css', 'social-interface.js',
+                'stream-performance.js', 'share-source.js', 'app.js'
+    }
+    into(layout.buildDirectory.dir('generated/previewWeb'))
+}
+android.sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/previewWeb'))
+tasks.named('preBuild').configure { dependsOn(stageWeb) }

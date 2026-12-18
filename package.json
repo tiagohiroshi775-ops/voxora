@@ -1,6 +1,6 @@
 {
   "name": "voxora",
-  "version": "1.6.2",
+  "version": "1.6.3",
   "private": true,
   "description": "Grupos, chamadas de voz e compartilhamento de tela",
   "scripts": {

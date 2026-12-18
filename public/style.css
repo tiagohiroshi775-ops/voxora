@@ -122,3 +122,9 @@
 
 .message-profile-name,.message-profile-avatar{background:transparent;color:inherit;padding:0;border:0;border-radius:6px;flex:none}.message-profile-name{font-weight:700;text-align:left}.message-profile-name:hover{text-decoration:underline}.message-profile-avatar{align-self:flex-start;display:grid;place-items:center}.message-profile-avatar:hover{outline:1px solid var(--lime)}
 @media(max-width:680px){.message-profile-avatar{min-width:44px;min-height:44px}}
+
+#sources{font-size:12px;margin-top:4px;padding:6px 10px;min-height:36px}
+#modal-fields details summary{cursor:pointer;padding:12px 4px;font-weight:600}
+#modal-fields details p,#modal-fields small{color:var(--muted);line-height:1.5}
+#modal-fields select{max-width:100%}
+#sources:focus-visible,#modal-fields summary:focus-visible{outline:2px solid currentColor}

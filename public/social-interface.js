@@ -217,7 +217,7 @@ const socialInterface = (() => {
     input.type = 'search';
     input.value = searchTerm;
     input.addEventListener('input', () => { searchTerm = input.value; });
-    input.placeholder = 'Buscar por nome de usuário';
+    input.placeholder = 'Buscar usuário';
     input.setAttribute('aria-label', input.placeholder);
     input.minLength = 2;
     input.maxLength = 24;
@@ -266,7 +266,17 @@ const socialInterface = (() => {
           action('Aceitar', () => relationship(user.id, 'accept')),
           action('Recusar', () => relationship(user.id, 'decline')),
         ] : [action('Cancelar', () => relationship(user.id, 'cancel'))];
-        section.append(userRow(user, controls));
+        const row = userRow(user, controls);
+        if (status === 'accepted') {
+          row.classList.add('friend-row');
+          controls[0].classList.add('friend-chat');
+          controls[0].setAttribute('aria-label', 'Conversar com ' + user.name);
+          controls[0].prepend(iconSvg('messageCircle'));
+          const more = bindUserContext(button('friend-more', '•••', null), user);
+          more.setAttribute('aria-label', 'Mais opções de ' + user.name);
+          row.append(more);
+        }
+        section.append(row);
       }
       if (!items.length) section.append(el('p', 'empty', loaded ? 'Nenhum resultado nesta lista.' : 'Carregando…'));
     }

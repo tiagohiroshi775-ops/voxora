@@ -1,0 +1,23 @@
+name: Mobile capture bridge
+on:
+  push:
+    branches: [voxora-1.6.3-mobile, voxora-1.6.3-release]
+    paths: ['qa/android-bridge.cjs','public/**','.github/workflows/mobile-bridge.yml']
+permissions:
+  contents: read
+jobs:
+  video:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts
+      - run: npx --no-install playwright install --with-deps chromium
+      - run: node qa/android-bridge.cjs
+      - run: node qa/xbox-tv.cjs
+      - run: npm test
